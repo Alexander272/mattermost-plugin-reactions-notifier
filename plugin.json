@@ -1,8 +1,8 @@
 {
   "id": "com.github.sechexx.reactions-notifier",
   "name": "Reactions Notifier",
-  "description": "Sends a direct message when someone reacts to a user's post.",
-  "version": "0.1.0",
+  "description": "Sends opt-in direct message notifications when someone reacts to a user's post.",
+  "version": "0.2.0",
   "homepage_url": "https://github.com/sechexx/mattermost-plugin-reactions-notifier",
   "support_url": "https://github.com/sechexx/mattermost-plugin-reactions-notifier/issues",
   "min_server_version": "10.0.0",

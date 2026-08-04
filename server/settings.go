@@ -1,0 +1,189 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+
+	"github.com/mattermost/mattermost/server/public/model"
+	"github.com/mattermost/mattermost/server/public/plugin"
+)
+
+const (
+	notificationSettingsPath = "/api/v1/notifications"
+	preferenceKeyPrefix      = "notifications_enabled_"
+	onboardingKeyPrefix      = "onboarding_v1_"
+)
+
+var onboardingUsernames = []string{"v.peyter"}
+
+func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || r.URL.Path != notificationSettingsPath {
+		http.NotFound(w, r)
+		return
+	}
+
+	p.handleNotificationSettings(w, r)
+}
+
+func (p *Plugin) handleNotificationSettings(w http.ResponseWriter, r *http.Request) {
+	userID := r.Header.Get("Mattermost-User-Id")
+	if userID == "" {
+		http.Error(w, "not authorized", http.StatusUnauthorized)
+		return
+	}
+
+	var request model.PostActionIntegrationRequest
+	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	if request.UserId != userID || request.PostId == "" || request.ChannelId == "" {
+		http.Error(w, "not authorized", http.StatusUnauthorized)
+		return
+	}
+
+	enabled, ok := request.Context["enabled"].(bool)
+	if !ok {
+		http.Error(w, "invalid action", http.StatusBadRequest)
+		return
+	}
+
+	controlPost, appErr := p.api.GetPost(request.PostId)
+	if appErr != nil || controlPost == nil || controlPost.UserId != p.botID || controlPost.ChannelId != request.ChannelId {
+		http.Error(w, "not authorized", http.StatusUnauthorized)
+		return
+	}
+
+	directChannel, appErr := p.api.GetDirectChannel(p.botID, userID)
+	if appErr != nil || directChannel == nil || directChannel.Id != request.ChannelId {
+		http.Error(w, "not authorized", http.StatusUnauthorized)
+		return
+	}
+
+	if err := p.setNotificationsEnabled(userID, enabled); err != nil {
+		http.Error(w, "failed to save notification settings", http.StatusInternalServerError)
+		return
+	}
+
+	status := "Уведомления о реакциях выключены."
+	if enabled {
+		status = "Уведомления о реакциях включены."
+	}
+	response := &model.PostActionIntegrationResponse{
+		Update:        p.notificationSettingsPost("", enabled),
+		EphemeralText: status,
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(response); err != nil && p.API != nil {
+		p.API.LogError("Failed to encode notification settings response", "error", err.Error())
+	}
+}
+
+func (p *Plugin) notificationsEnabled(userID string) (bool, error) {
+	value, appErr := p.api.KVGet(preferenceKeyPrefix + userID)
+	if appErr != nil {
+		return false, fmt.Errorf("get notification preference: %w", appErr)
+	}
+	return string(value) == "true", nil
+}
+
+func (p *Plugin) setNotificationsEnabled(userID string, enabled bool) error {
+	value := []byte("false")
+	if enabled {
+		value = []byte("true")
+	}
+	if appErr := p.api.KVSet(preferenceKeyPrefix+userID, value); appErr != nil {
+		return fmt.Errorf("save notification preference: %w", appErr)
+	}
+	return nil
+}
+
+func (p *Plugin) sendOnboarding(username string) error {
+	user, appErr := p.api.GetUserByUsername(username)
+	if appErr != nil {
+		return fmt.Errorf("get onboarding user: %w", appErr)
+	}
+	if user == nil || user.Id == "" {
+		return errors.New("onboarding user has no id")
+	}
+
+	markerKey := onboardingKeyPrefix + user.Id
+	lease := []byte("sending_" + model.NewId())
+	claimed, appErr := p.api.KVSetWithOptions(markerKey, lease, model.PluginKVSetOptions{
+		Atomic:          true,
+		OldValue:        nil,
+		ExpireInSeconds: 300,
+	})
+	if appErr != nil {
+		return fmt.Errorf("claim onboarding marker: %w", appErr)
+	}
+	if !claimed {
+		return nil
+	}
+	sent := false
+	defer func() {
+		if !sent {
+			_, _ = p.api.KVCompareAndDelete(markerKey, lease)
+		}
+	}()
+
+	enabled, err := p.notificationsEnabled(user.Id)
+	if err != nil {
+		return err
+	}
+	directChannel, appErr := p.api.GetDirectChannel(p.botID, user.Id)
+	if appErr != nil {
+		return fmt.Errorf("get onboarding direct channel: %w", appErr)
+	}
+	if directChannel == nil || directChannel.Id == "" {
+		return errors.New("onboarding direct channel has no id")
+	}
+
+	if _, appErr = p.api.CreatePost(p.notificationSettingsPost(directChannel.Id, enabled)); appErr != nil {
+		return fmt.Errorf("create onboarding post: %w", appErr)
+	}
+	stored, appErr := p.api.KVCompareAndSet(markerKey, lease, []byte("sent"))
+	if appErr != nil {
+		return fmt.Errorf("save onboarding marker: %w", appErr)
+	}
+	if !stored {
+		return errors.New("onboarding marker changed while sending")
+	}
+	sent = true
+	return nil
+}
+
+func (p *Plugin) notificationSettingsPost(channelID string, enabled bool) *model.Post {
+	message := "Если вы хотите получать уведомления о реакциях на ваши сообщения, включите их кнопкой ниже. По умолчанию уведомления выключены."
+	buttonName := "Включить уведомления"
+	buttonStyle := "primary"
+	if enabled {
+		message = "Уведомления о реакциях на ваши сообщения включены."
+		buttonName = "Выключить уведомления"
+		buttonStyle = "danger"
+	}
+
+	post := &model.Post{
+		ChannelId: channelID,
+		UserId:    p.botID,
+		Message:   message,
+	}
+	model.ParseSlackAttachment(post, []*model.SlackAttachment{{
+		Fallback: message,
+		Actions: []*model.PostAction{{
+			Id:    "notificationsToggle",
+			Type:  model.PostActionTypeButton,
+			Name:  buttonName,
+			Style: buttonStyle,
+			Integration: &model.PostActionIntegration{
+				URL: "/plugins/" + pluginID + notificationSettingsPath,
+				Context: map[string]any{
+					"enabled": !enabled,
+				},
+			},
+		}},
+	}})
+	return post
+}

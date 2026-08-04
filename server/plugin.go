@@ -3,29 +3,39 @@ package main
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
 )
 
 const (
+	pluginID       = "com.github.sechexx.reactions-notifier"
 	botUsername    = "reactions"
 	botDisplayName = "Reactions"
 )
 
 type mattermostAPI interface {
 	EnsureBotUser(bot *model.Bot) (string, error)
+	GetConfig() *model.Config
 	GetPost(postID string) (*model.Post, *model.AppError)
 	GetUser(userID string) (*model.User, *model.AppError)
+	GetUserByUsername(username string) (*model.User, *model.AppError)
 	GetDirectChannel(userID1, userID2 string) (*model.Channel, *model.AppError)
 	CreatePost(post *model.Post) (*model.Post, *model.AppError)
+	KVGet(key string) ([]byte, *model.AppError)
+	KVSet(key string, value []byte) *model.AppError
+	KVSetWithOptions(key string, value []byte, options model.PluginKVSetOptions) (bool, *model.AppError)
+	KVCompareAndSet(key string, oldValue, newValue []byte) (bool, *model.AppError)
+	KVCompareAndDelete(key string, oldValue []byte) (bool, *model.AppError)
 }
 
 type Plugin struct {
 	plugin.MattermostPlugin
 
-	api   mattermostAPI
-	botID string
+	api     mattermostAPI
+	botID   string
+	siteURL string
 }
 
 func (p *Plugin) OnActivate() error {
@@ -35,6 +45,12 @@ func (p *Plugin) OnActivate() error {
 	if p.api == nil {
 		return errors.New("Mattermost API is not initialized")
 	}
+
+	config := p.api.GetConfig()
+	if config == nil || config.ServiceSettings.SiteURL == nil || strings.TrimSpace(*config.ServiceSettings.SiteURL) == "" {
+		return errors.New("Mattermost SiteURL is not configured")
+	}
+	p.siteURL = strings.TrimRight(strings.TrimSpace(*config.ServiceSettings.SiteURL), "/")
 
 	botID, err := p.api.EnsureBotUser(&model.Bot{
 		Username:    botUsername,
@@ -46,6 +62,11 @@ func (p *Plugin) OnActivate() error {
 	}
 
 	p.botID = botID
+	for _, username := range onboardingUsernames {
+		if err := p.sendOnboarding(username); err != nil && p.API != nil {
+			p.API.LogError("Failed to send onboarding message", "username", username, "error", err.Error())
+		}
+	}
 	return nil
 }
 
@@ -80,6 +101,14 @@ func (p *Plugin) notifyReaction(reaction *model.Reaction) error {
 		return nil
 	}
 
+	enabled, err := p.notificationsEnabled(sourcePost.UserId)
+	if err != nil {
+		return err
+	}
+	if !enabled {
+		return nil
+	}
+
 	reactingUser, appErr := p.api.GetUser(reaction.UserId)
 	if appErr != nil {
 		return fmt.Errorf("get reacting user: %w", appErr)
@@ -97,10 +126,11 @@ func (p *Plugin) notifyReaction(reaction *model.Reaction) error {
 	}
 
 	message := fmt.Sprintf(
-		"Пользователь **%s** поставил реакцию :%s: на [ваше сообщение](/_redirect/pl/%s).",
+		"@%s поставил реакцию :%s: на ваше сообщение:\n\n%s/_redirect/pl/%s",
 		reactingUser.Username,
 		reaction.EmojiName,
-		sourcePost.Id,
+		p.siteURL,
+		reaction.PostId,
 	)
 	_, appErr = p.api.CreatePost(&model.Post{
 		ChannelId: directChannel.Id,
