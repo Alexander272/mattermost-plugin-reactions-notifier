@@ -356,6 +356,32 @@ func TestNotifyReactionSkipsBotPost(t *testing.T) {
 	}
 }
 
+func TestNotifyReactionSkipsWebhookPost(t *testing.T) {
+	t.Parallel()
+
+	api := &fakeMattermostAPI{
+		post: &model.Post{
+			Id:     "post-id",
+			UserId: "webhook-owner-id",
+			Props: model.StringInterface{
+				model.PostPropsFromWebhook: "true",
+			},
+		},
+		kv: map[string][]byte{
+			preferenceKeyPrefix + "webhook-owner-id": []byte("true"),
+		},
+	}
+	p := &Plugin{api: api, botID: "bot-id", siteURL: testSiteURL}
+
+	err := p.notifyReaction(&model.Reaction{PostId: "post-id", UserId: "user-id", EmojiName: "heart"})
+	if err != nil {
+		t.Fatalf("notifyReaction() error = %v", err)
+	}
+	if len(api.createdPosts) != 0 {
+		t.Fatal("notification was created for a reaction to a webhook post")
+	}
+}
+
 func TestNotificationSettingsButton(t *testing.T) {
 	t.Parallel()
 

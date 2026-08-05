@@ -179,6 +179,9 @@ func (p *Plugin) notifyReaction(reaction *model.Reaction) error {
 	if sourcePost == nil || sourcePost.UserId == "" {
 		return errors.New("source post has no author")
 	}
+	if sourcePost.GetProp(model.PostPropsFromWebhook) == "true" {
+		return nil
+	}
 
 	// A user's own reaction is not "someone else", and bot messages must not create noise.
 	if sourcePost.UserId == reaction.UserId || sourcePost.UserId == p.botID {
