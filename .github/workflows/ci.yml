@@ -25,6 +25,9 @@ jobs:
       - name: Test
         run: go test ./...
 
+      - name: Test English localization
+        run: go test -ldflags="-X main.buildLanguage=en" ./...
+
       - name: Vet
         run: go vet ./...
 

@@ -49,6 +49,7 @@ type Plugin struct {
 	onboardingCancel context.CancelFunc
 	onboardingJob    scheduledJob
 	startOnboarding  onboardingStarter
+	reactions        *reactionAggregator
 }
 
 func (p *Plugin) OnActivate() error {
@@ -68,13 +69,14 @@ func (p *Plugin) OnActivate() error {
 	botID, err := p.api.EnsureBotUser(&model.Bot{
 		Username:    botUsername,
 		DisplayName: botDisplayName,
-		Description: "Уведомляет авторов сообщений о новых реакциях.",
+		Description: currentMessages().botDescription,
 	})
 	if err != nil {
 		return fmt.Errorf("ensure reactions bot: %w", err)
 	}
 
 	p.botID = botID
+	p.reactions = newReactionAggregator(p, reactionDebounceInterval, reactionMaxWait)
 	ctx, cancel := context.WithCancel(context.Background())
 	p.onboardingCancel = cancel
 	start := p.startOnboarding
@@ -93,6 +95,9 @@ func (p *Plugin) OnActivate() error {
 func (p *Plugin) OnDeactivate() error {
 	if p.onboardingCancel != nil {
 		p.onboardingCancel()
+	}
+	if p.reactions != nil {
+		p.reactions.Close()
 	}
 	if p.onboardingJob != nil {
 		return p.onboardingJob.Close()
@@ -136,7 +141,7 @@ func (p *Plugin) MessageHasBeenPosted(_ *plugin.Context, post *model.Post) {
 		_, appErr = p.api.CreatePost(&model.Post{
 			ChannelId: post.ChannelId,
 			UserId:    p.botID,
-			Message:   "Не удалось получить список пользователей.",
+			Message:   currentMessages().adminStatsError,
 		})
 		if appErr != nil && p.API != nil {
 			p.API.LogError("Failed to send notification statistics error", "error", appErr.Error())
@@ -164,6 +169,12 @@ func (p *Plugin) ReactionHasBeenAdded(_ *plugin.Context, reaction *model.Reactio
 	}
 }
 
+func (p *Plugin) ReactionHasBeenRemoved(_ *plugin.Context, reaction *model.Reaction) {
+	if p.reactions != nil {
+		p.reactions.Remove(reaction)
+	}
+}
+
 func (p *Plugin) notifyReaction(reaction *model.Reaction) error {
 	if p.api == nil || p.botID == "" {
 		return errors.New("plugin is not activated")
@@ -171,6 +182,19 @@ func (p *Plugin) notifyReaction(reaction *model.Reaction) error {
 	if reaction == nil || reaction.PostId == "" || reaction.UserId == "" || reaction.EmojiName == "" {
 		return errors.New("reaction is incomplete")
 	}
+	if p.reactions == nil {
+		p.reactions = newReactionAggregator(p, reactionDebounceInterval, reactionMaxWait)
+	}
+	reservation, reserved := p.reactions.Reserve(reaction)
+	if !reserved {
+		return nil
+	}
+	confirmed := false
+	defer func() {
+		if !confirmed {
+			p.reactions.Cancel(reservation)
+		}
+	}()
 
 	sourcePost, appErr := p.api.GetPost(reaction.PostId)
 	if appErr != nil {
@@ -195,60 +219,6 @@ func (p *Plugin) notifyReaction(reaction *model.Reaction) error {
 	if !enabled {
 		return nil
 	}
-
-	reactingUser, appErr := p.api.GetUser(reaction.UserId)
-	if appErr != nil {
-		return fmt.Errorf("get reacting user: %w", appErr)
-	}
-	if reactingUser == nil || reactingUser.Username == "" {
-		return errors.New("reacting user has no username")
-	}
-	sourceAuthor, appErr := p.api.GetUser(sourcePost.UserId)
-	if appErr != nil {
-		return fmt.Errorf("get source post author: %w", appErr)
-	}
-	if sourceAuthor == nil || sourceAuthor.Username == "" {
-		return errors.New("source post author has no username")
-	}
-
-	directChannel, appErr := p.api.GetDirectChannel(p.botID, sourcePost.UserId)
-	if appErr != nil {
-		return fmt.Errorf("get direct channel: %w", appErr)
-	}
-	if directChannel == nil || directChannel.Id == "" {
-		return errors.New("direct channel has no id")
-	}
-
-	permalink := fmt.Sprintf("%s/_redirect/pl/%s", p.siteURL, reaction.PostId)
-	message := fmt.Sprintf(
-		"@%s поставил реакцию :%s: на ваше сообщение:\n\n%s",
-		reactingUser.Username,
-		reaction.EmojiName,
-		permalink,
-	)
-	notificationPost := &model.Post{
-		ChannelId: directChannel.Id,
-		UserId:    p.botID,
-		Message:   message,
-	}
-	footer := "Исходное сообщение"
-	if sourcePost.RootId != "" {
-		footer = "Ответ в треде"
-	}
-	model.ParseSlackAttachment(notificationPost, []*model.SlackAttachment{{
-		AuthorName: sourceAuthor.GetDisplayName(model.ShowNicknameFullName),
-		AuthorIcon: fmt.Sprintf("%s/api/v4/users/%s/image", p.siteURL, sourceAuthor.Id),
-		Title:      "Перейти к сообщению",
-		TitleLink:  permalink,
-		Text:       sourcePost.Message,
-		Footer:     footer,
-		Timestamp:  sourcePost.CreateAt / 1000,
-		Actions:    []*model.PostAction{p.notificationAction(false, false)},
-	}})
-	_, appErr = p.api.CreatePost(notificationPost)
-	if appErr != nil {
-		return fmt.Errorf("create notification post: %w", appErr)
-	}
-
+	confirmed = p.reactions.Confirm(reservation, sourcePost.UserId)
 	return nil
 }

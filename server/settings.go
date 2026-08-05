@@ -147,9 +147,10 @@ func (p *Plugin) handleNotificationSettings(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	status := "Уведомления о реакциях выключены."
+	messages := currentMessages()
+	status := messages.notificationsDisabled
 	if enabled {
-		status = "Уведомления о реакциях включены."
+		status = messages.notificationsEnabled
 	}
 	response := &model.PostActionIntegrationResponse{
 		EphemeralText: status,
@@ -216,22 +217,23 @@ func (p *Plugin) enabledUsernames() ([]string, error) {
 }
 
 func enabledUsersReport(usernames []string) []string {
-	header := fmt.Sprintf("Уведомления включили: **%d**", len(usernames))
+	catalog := currentMessages()
+	header := catalog.enabledUsersHeader(len(usernames))
 	if len(usernames) == 0 {
-		return []string{header + "\n\nСписок пуст."}
+		return []string{header + "\n\n" + catalog.adminEmptyList}
 	}
 
-	messages := make([]string, 0, 1)
+	reports := make([]string, 0, 1)
 	current := header
 	for _, username := range usernames {
 		line := "\n`" + strings.ReplaceAll(username, "`", "") + "`"
 		if len(current)+len(line) > adminReportMaxLength {
-			messages = append(messages, current)
-			current = "Продолжение списка:"
+			reports = append(reports, current)
+			current = catalog.adminContinue
 		}
 		current += line
 	}
-	return append(messages, current)
+	return append(reports, current)
 }
 
 func (p *Plugin) onboardExistingUsers(ctx context.Context) error {
@@ -334,9 +336,10 @@ func (p *Plugin) sendOnboarding(user *model.User) error {
 }
 
 func (p *Plugin) notificationSettingsPost(channelID string, enabled bool) *model.Post {
-	message := "Если вы хотите получать уведомления о реакциях на ваши сообщения, включите их кнопкой ниже. По умолчанию уведомления выключены."
+	messages := currentMessages()
+	message := messages.onboardingDisabled
 	if enabled {
-		message = "Уведомления о реакциях на ваши сообщения включены."
+		message = messages.onboardingEnabled
 	}
 
 	post := &model.Post{
@@ -352,10 +355,11 @@ func (p *Plugin) notificationSettingsPost(channelID string, enabled bool) *model
 }
 
 func (p *Plugin) notificationAction(enabled, updateControl bool) *model.PostAction {
-	buttonName := "Выключить уведомления"
+	messages := currentMessages()
+	buttonName := messages.disableButton
 	buttonStyle := "danger"
 	if enabled {
-		buttonName = "Включить уведомления"
+		buttonName = messages.enableButton
 		buttonStyle = "primary"
 	}
 	return &model.PostAction{

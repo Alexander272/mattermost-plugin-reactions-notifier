@@ -5,10 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
 )
@@ -43,7 +46,7 @@ func TestOnActivateEnsuresBotAndSendsOnboarding(t *testing.T) {
 	if p.siteURL != testSiteURL {
 		t.Fatalf("siteURL = %q, want %q", p.siteURL, testSiteURL)
 	}
-	if api.ensuredBot == nil || api.ensuredBot.Username != botUsername || api.ensuredBot.DisplayName != botDisplayName {
+	if api.ensuredBot == nil || api.ensuredBot.Username != botUsername || api.ensuredBot.DisplayName != botDisplayName || api.ensuredBot.Description != currentMessages().botDescription {
 		t.Fatalf("unexpected bot: %#v", api.ensuredBot)
 	}
 	if len(api.getUsersOptions) == 0 || !api.getUsersOptions[0].Active || api.getUsersOptions[0].PerPage != onboardingPageSize {
@@ -52,7 +55,7 @@ func TestOnActivateEnsuresBotAndSendsOnboarding(t *testing.T) {
 	if len(api.createdPosts) != 2 {
 		t.Fatalf("created posts = %d, want 2", len(api.createdPosts))
 	}
-	assertSettingsButton(t, api.createdPosts[0], "Включить уведомления", true, true)
+	assertSettingsButton(t, api.createdPosts[0], currentMessages().enableButton, true, true)
 	if string(api.kv[onboardingKeyPrefix+"author-id"]) != "sent" {
 		t.Fatal("v.peyter onboarding marker was not saved")
 	}
@@ -204,7 +207,7 @@ func TestAdminStatsCommandReportsEnabledUsers(t *testing.T) {
 	if report.UserId != "bot-id" || report.ChannelId != "dm-id" {
 		t.Fatalf("unexpected report destination: %#v", report)
 	}
-	if report.Message != "Уведомления включили: **2**\n`alice`\n`charlie`" {
+	if report.Message != currentMessages().enabledUsersHeader(2)+"\n`alice`\n`charlie`" {
 		t.Fatalf("report message = %q", report.Message)
 	}
 	if strings.Contains(report.Message, "@") {
@@ -285,12 +288,15 @@ func TestNotifyReactionSendsMentionAndPermalinkWhenEnabled(t *testing.T) {
 			"reactor-id": {Id: "reactor-id", Username: "alice"},
 			"author-id":  {Id: "author-id", Username: "v.peyter", FirstName: "Владислав", LastName: "Пейтер"},
 		},
-		channel: &model.Channel{Id: "dm-id"},
+		channel:     &model.Channel{Id: "dm-id"},
+		postCreated: make(chan *model.Post, 1),
 		kv: map[string][]byte{
 			preferenceKeyPrefix + "author-id": []byte("true"),
 		},
 	}
 	p := &Plugin{api: api, botID: "bot-id", siteURL: testSiteURL}
+	p.reactions = newReactionAggregator(p, 5*time.Millisecond, time.Second)
+	defer p.reactions.Close()
 
 	err := p.notifyReaction(&model.Reaction{
 		PostId:    testPostID,
@@ -300,14 +306,11 @@ func TestNotifyReactionSendsMentionAndPermalinkWhenEnabled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("notifyReaction() error = %v", err)
 	}
-	if len(api.createdPosts) != 1 {
-		t.Fatalf("created posts = %d, want 1", len(api.createdPosts))
-	}
-	createdPost := api.createdPosts[0]
+	createdPost := waitForPost(t, api.postCreated)
 	if createdPost.ChannelId != "dm-id" || createdPost.UserId != "bot-id" {
 		t.Fatalf("unexpected notification destination: %#v", createdPost)
 	}
-	wantMessage := "@alice поставил реакцию :fire: на ваше сообщение:\n\nhttps://chat.example.com/_redirect/pl/" + testPostID
+	wantMessage := fmt.Sprintf(currentMessages().singleReaction, "alice", "fire", "https://chat.example.com/_redirect/pl/"+testPostID)
 	if createdPost.Message != wantMessage {
 		t.Fatalf("message = %q, want %q", createdPost.Message, wantMessage)
 	}
@@ -320,10 +323,263 @@ func TestNotifyReactionSendsMentionAndPermalinkWhenEnabled(t *testing.T) {
 	if attachment.AuthorName != "Владислав Пейтер" || attachment.AuthorIcon != testSiteURL+"/api/v4/users/author-id/image" {
 		t.Fatalf("unexpected attachment author: %#v", attachment)
 	}
-	if attachment.TitleLink != wantPermalink || attachment.Text != "Исходное сообщение" || attachment.Footer != "Исходное сообщение" {
+	if attachment.Title != currentMessages().goToPost || attachment.TitleLink != wantPermalink || attachment.Text != "Исходное сообщение" || attachment.Footer != currentMessages().sourcePost {
 		t.Fatalf("unexpected source post context: %#v", attachment)
 	}
-	assertSettingsButton(t, createdPost, "Выключить уведомления", false, false)
+	assertSettingsButton(t, createdPost, currentMessages().disableButton, false, false)
+}
+
+func TestNotifyReactionGroupsUniqueReactionsFromOneUser(t *testing.T) {
+	t.Parallel()
+
+	api := reactionTestAPI()
+	p := &Plugin{api: api, botID: "bot-id", siteURL: testSiteURL}
+	p.reactions = newReactionAggregator(p, 10*time.Millisecond, time.Second)
+	defer p.reactions.Close()
+
+	for _, emoji := range []string{"fire", "fire", "heart"} {
+		if err := p.notifyReaction(&model.Reaction{PostId: testPostID, UserId: "reactor-id", EmojiName: emoji}); err != nil {
+			t.Fatalf("notifyReaction(%q) error = %v", emoji, err)
+		}
+	}
+
+	post := waitForPost(t, api.postCreated)
+	want := fmt.Sprintf(currentMessages().sameUserReactions, "alice", ":fire: :heart:", testSiteURL+"/_redirect/pl/"+testPostID)
+	if post.Message != want {
+		t.Fatalf("message = %q, want %q", post.Message, want)
+	}
+}
+
+func TestRemovedReactionIsExcludedFromSummary(t *testing.T) {
+	t.Parallel()
+
+	api := reactionTestAPI()
+	p := &Plugin{api: api, botID: "bot-id", siteURL: testSiteURL}
+	p.reactions = newReactionAggregator(p, 10*time.Millisecond, time.Second)
+	defer p.reactions.Close()
+
+	for _, emoji := range []string{"fire", "heart"} {
+		if err := p.notifyReaction(&model.Reaction{PostId: testPostID, UserId: "reactor-id", EmojiName: emoji}); err != nil {
+			t.Fatalf("notifyReaction(%q) error = %v", emoji, err)
+		}
+	}
+	p.ReactionHasBeenRemoved(nil, &model.Reaction{PostId: testPostID, UserId: "reactor-id", EmojiName: "heart"})
+
+	post := waitForPost(t, api.postCreated)
+	want := fmt.Sprintf(currentMessages().singleReaction, "alice", "fire", testSiteURL+"/_redirect/pl/"+testPostID)
+	if post.Message != want {
+		t.Fatalf("message = %q, want %q", post.Message, want)
+	}
+}
+
+func TestRemovedReactionDuringValidationIsNotQueued(t *testing.T) {
+	t.Parallel()
+
+	api := reactionTestAPI()
+	api.getPostStarted = make(chan struct{})
+	api.continueGetPost = make(chan struct{})
+	p := &Plugin{api: api, botID: "bot-id", siteURL: testSiteURL}
+	p.reactions = newReactionAggregator(p, 10*time.Millisecond, time.Second)
+	defer p.reactions.Close()
+	reaction := &model.Reaction{PostId: testPostID, UserId: "reactor-id", EmojiName: "fire"}
+	done := make(chan error, 1)
+
+	go func() {
+		done <- p.notifyReaction(reaction)
+	}()
+	<-api.getPostStarted
+	p.ReactionHasBeenRemoved(nil, reaction)
+	close(api.continueGetPost)
+	if err := <-done; err != nil {
+		t.Fatalf("notifyReaction() error = %v", err)
+	}
+
+	select {
+	case post := <-api.postCreated:
+		t.Fatalf("removed reaction was sent: %#v", post)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestRemovedReactionDuringSummaryPreparationIsExcluded(t *testing.T) {
+	t.Parallel()
+
+	api := reactionTestAPI()
+	api.directChannelStarted = make(chan struct{})
+	api.continueDirectChannel = make(chan struct{})
+	p := &Plugin{api: api, botID: "bot-id", siteURL: testSiteURL}
+	p.reactions = newReactionAggregator(p, 5*time.Millisecond, time.Second)
+	defer p.reactions.Close()
+	fire := &model.Reaction{PostId: testPostID, UserId: "reactor-id", EmojiName: "fire", CreateAt: 1}
+	heart := &model.Reaction{PostId: testPostID, UserId: "reactor-id", EmojiName: "heart", CreateAt: 2}
+
+	if err := p.notifyReaction(fire); err != nil {
+		t.Fatalf("notifyReaction(fire) error = %v", err)
+	}
+	if err := p.notifyReaction(heart); err != nil {
+		t.Fatalf("notifyReaction(heart) error = %v", err)
+	}
+	<-api.directChannelStarted
+	p.ReactionHasBeenRemoved(nil, heart)
+	close(api.continueDirectChannel)
+
+	post := waitForPost(t, api.postCreated)
+	want := fmt.Sprintf(currentMessages().singleReaction, "alice", "fire", testSiteURL+"/_redirect/pl/"+testPostID)
+	if post.Message != want {
+		t.Fatalf("message = %q, want %q", post.Message, want)
+	}
+}
+
+func TestRemovingFirstReactionDoesNotMoveMaximumWait(t *testing.T) {
+	t.Parallel()
+
+	p := &Plugin{}
+	aggregator := newReactionAggregator(p, time.Hour, time.Hour)
+	defer aggregator.Close()
+	first := &model.Reaction{PostId: testPostID, UserId: "alice-id", EmojiName: "fire"}
+	second := &model.Reaction{PostId: testPostID, UserId: "bob-id", EmojiName: "heart"}
+	firstReservation, _ := aggregator.Reserve(first)
+	aggregator.Confirm(firstReservation, "author-id")
+
+	aggregator.mu.Lock()
+	startedAt := aggregator.batches[testPostID].startedAt
+	aggregator.mu.Unlock()
+	secondReservation, _ := aggregator.Reserve(second)
+	aggregator.Confirm(secondReservation, "author-id")
+	aggregator.Remove(first)
+
+	aggregator.mu.Lock()
+	gotStartedAt := aggregator.batches[testPostID].startedAt
+	aggregator.mu.Unlock()
+	if !gotStartedAt.Equal(startedAt) {
+		t.Fatalf("maximum wait start moved from %v to %v", startedAt, gotStartedAt)
+	}
+}
+
+func TestReactionSummaryIsDroppedWhenNotificationsAreDisabledWhileWaiting(t *testing.T) {
+	t.Parallel()
+
+	api := reactionTestAPI()
+	api.directChannelStarted = make(chan struct{})
+	api.continueDirectChannel = make(chan struct{})
+	p := &Plugin{api: api, botID: "bot-id", siteURL: testSiteURL}
+	p.reactions = newReactionAggregator(p, 5*time.Millisecond, time.Second)
+	defer p.reactions.Close()
+
+	if err := p.notifyReaction(&model.Reaction{PostId: testPostID, UserId: "reactor-id", EmojiName: "fire"}); err != nil {
+		t.Fatalf("notifyReaction() error = %v", err)
+	}
+	<-api.directChannelStarted
+	if err := p.setNotificationsEnabled("author-id", false); err != nil {
+		t.Fatalf("setNotificationsEnabled() error = %v", err)
+	}
+	close(api.continueDirectChannel)
+
+	select {
+	case post := <-api.postCreated:
+		t.Fatalf("unexpected notification after disabling: %#v", post)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestReactionSummaryHonorsMaximumWait(t *testing.T) {
+	t.Parallel()
+
+	api := reactionTestAPI()
+	p := &Plugin{api: api, botID: "bot-id", siteURL: testSiteURL}
+	p.reactions = newReactionAggregator(p, 500*time.Millisecond, 30*time.Millisecond)
+	defer p.reactions.Close()
+
+	for _, emoji := range []string{"fire", "heart"} {
+		if err := p.notifyReaction(&model.Reaction{PostId: testPostID, UserId: "reactor-id", EmojiName: emoji}); err != nil {
+			t.Fatalf("notifyReaction(%q) error = %v", emoji, err)
+		}
+	}
+
+	select {
+	case <-api.postCreated:
+	case <-time.After(250 * time.Millisecond):
+		t.Fatal("reaction summary was not sent at the maximum wait deadline")
+	}
+}
+
+func TestUnconfirmedReactionDoesNotBlockMaximumWait(t *testing.T) {
+	t.Parallel()
+
+	api := reactionTestAPI()
+	p := &Plugin{api: api, botID: "bot-id", siteURL: testSiteURL}
+	p.reactions = newReactionAggregator(p, 5*time.Millisecond, 30*time.Millisecond)
+	defer p.reactions.Close()
+	confirmedReaction := &model.Reaction{PostId: testPostID, UserId: "reactor-id", EmojiName: "fire"}
+	pendingReaction := &model.Reaction{PostId: testPostID, UserId: "pending-id", EmojiName: "heart"}
+	confirmedReservation, _ := p.reactions.Reserve(confirmedReaction)
+	pendingReservation, _ := p.reactions.Reserve(pendingReaction)
+	p.reactions.Confirm(confirmedReservation, "author-id")
+
+	post := waitForPost(t, api.postCreated)
+	want := fmt.Sprintf(currentMessages().singleReaction, "alice", "fire", testSiteURL+"/_redirect/pl/"+testPostID)
+	if post.Message != want {
+		t.Fatalf("message = %q, want %q", post.Message, want)
+	}
+	p.reactions.Cancel(pendingReservation)
+}
+
+func TestReactionSummaryIncludesTopFiveEmojiDistribution(t *testing.T) {
+	t.Parallel()
+
+	now := time.Now()
+	reactions := []pendingReaction{
+		{userID: "alice-id", emojiName: "fire", addedAt: now},
+		{userID: "bob-id", emojiName: "fire", addedAt: now.Add(time.Millisecond)},
+		{userID: "alice-id", emojiName: "heart", addedAt: now.Add(2 * time.Millisecond)},
+		{userID: "bob-id", emojiName: "heart", addedAt: now.Add(3 * time.Millisecond)},
+		{userID: "alice-id", emojiName: "thumbsup", addedAt: now.Add(4 * time.Millisecond)},
+		{userID: "alice-id", emojiName: "tada", addedAt: now.Add(5 * time.Millisecond)},
+		{userID: "alice-id", emojiName: "eyes", addedAt: now.Add(6 * time.Millisecond)},
+		{userID: "alice-id", emojiName: "rocket", addedAt: now.Add(7 * time.Millisecond)},
+	}
+	p := &Plugin{api: &fakeMattermostAPI{}}
+
+	message, err := p.reactionBatchMessage(reactions, "https://chat.example.com/post")
+	if err != nil {
+		t.Fatalf("reactionBatchMessage() error = %v", err)
+	}
+	want := map[string]string{
+		"ru": "2 пользователя поставили 8 реакций на ваше сообщение: :fire: ×2, :heart: ×2, :thumbsup: ×1, :tada: ×1, :eyes: ×1, и ещё 1\n\nhttps://chat.example.com/post",
+		"en": "2 users added 8 reactions to your post: :fire: ×2, :heart: ×2, :thumbsup: ×1, :tada: ×1, :eyes: ×1, and 1 more\n\nhttps://chat.example.com/post",
+	}[currentMessages().language]
+	if message != want {
+		t.Fatalf("message = %q, want %q", message, want)
+	}
+}
+
+func TestRussianPlural(t *testing.T) {
+	t.Parallel()
+
+	messages := messagesFor("ru")
+	for value, want := range map[int]string{1: "пользователь", 2: "пользователя", 5: "пользователей", 11: "пользователей", 21: "пользователь", 22: "пользователя", 25: "пользователей"} {
+		if got := messages.plural(value, messages.userForms); got != want {
+			t.Fatalf("plural(%d) = %q, want %q", value, got, want)
+		}
+	}
+	if got := messages.userVerb(21); got != "поставил" {
+		t.Fatalf("verb for 21 users = %q, want %q", got, "поставил")
+	}
+}
+
+func TestEnglishMessages(t *testing.T) {
+	t.Parallel()
+
+	messages := messagesFor("en")
+	if got := messages.plural(1, messages.userForms); got != "user" {
+		t.Fatalf("singular user = %q", got)
+	}
+	if got := messages.plural(2, messages.userForms); got != "users" {
+		t.Fatalf("plural users = %q", got)
+	}
+	if got := fmt.Sprintf(messages.singleReaction, "alice", "fire", "https://example.com/post"); got != "@alice reacted with :fire: to your post:\n\nhttps://example.com/post" {
+		t.Fatalf("English reaction message = %q", got)
+	}
 }
 
 func TestNotifyReactionSkipsOwnReaction(t *testing.T) {
@@ -391,8 +647,8 @@ func TestNotificationSettingsButton(t *testing.T) {
 		buttonName string
 		nextValue  bool
 	}{
-		{name: "enable", enabled: true, buttonName: "Выключить уведомления", nextValue: false},
-		{name: "disable", enabled: false, buttonName: "Включить уведомления", nextValue: true},
+		{name: "enable", enabled: true, buttonName: currentMessages().disableButton, nextValue: false},
+		{name: "disable", enabled: false, buttonName: currentMessages().enableButton, nextValue: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			api := &fakeMattermostAPI{
@@ -474,7 +730,7 @@ func TestReactionNotificationButtonPreservesPostAndChangesToEnable(t *testing.T)
 	if attachments := response.Update.Attachments(); len(attachments) != 1 || attachments[0].Text != "Исходное сообщение" {
 		t.Fatalf("reaction context was not preserved: %#v", attachments)
 	}
-	assertSettingsButton(t, response.Update, "Включить уведомления", true, false)
+	assertSettingsButton(t, response.Update, currentMessages().enableButton, true, false)
 }
 
 func TestNotificationSettingsRejectsAnotherUser(t *testing.T) {
@@ -519,6 +775,37 @@ func assertSettingsButton(t *testing.T, post *model.Post, wantName string, wantE
 	}
 }
 
+func waitForPost(t *testing.T, posts <-chan *model.Post) *model.Post {
+	t.Helper()
+	select {
+	case post := <-posts:
+		return post
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for a bot post")
+		return nil
+	}
+}
+
+func reactionTestAPI() *fakeMattermostAPI {
+	return &fakeMattermostAPI{
+		post: &model.Post{
+			Id:       testPostID,
+			UserId:   "author-id",
+			Message:  "Исходное сообщение",
+			CreateAt: 1720000000000,
+		},
+		users: map[string]*model.User{
+			"reactor-id": {Id: "reactor-id", Username: "alice"},
+			"author-id":  {Id: "author-id", Username: "v.peyter"},
+		},
+		channel:     &model.Channel{Id: "dm-id"},
+		postCreated: make(chan *model.Post, 1),
+		kv: map[string][]byte{
+			preferenceKeyPrefix + "author-id": []byte("true"),
+		},
+	}
+}
+
 func testConfig() *model.Config {
 	config := &model.Config{}
 	config.ServiceSettings.SiteURL = model.NewString(testSiteURL)
@@ -558,26 +845,33 @@ func (m *fakeCancellableMutex) Unlock() {
 }
 
 type fakeMattermostAPI struct {
-	botID           string
-	ensureBotErr    error
-	ensuredBot      *model.Bot
-	config          *model.Config
-	post            *model.Post
-	postErr         *model.AppError
-	user            *model.User
-	userErr         *model.AppError
-	users           map[string]*model.User
-	listedUsers     []*model.User
-	getUsersOptions []*model.UserGetOptions
-	getUsersErr     *model.AppError
-	hasPermission   bool
-	channel         *model.Channel
-	channelErr      *model.AppError
-	createdPosts    []*model.Post
-	createErr       *model.AppError
-	kv              map[string][]byte
-	kvGetErr        *model.AppError
-	kvSetErr        *model.AppError
+	mu                    sync.Mutex
+	botID                 string
+	ensureBotErr          error
+	ensuredBot            *model.Bot
+	config                *model.Config
+	post                  *model.Post
+	postErr               *model.AppError
+	getPostStarted        chan struct{}
+	continueGetPost       chan struct{}
+	user                  *model.User
+	userErr               *model.AppError
+	users                 map[string]*model.User
+	listedUsers           []*model.User
+	getUsersOptions       []*model.UserGetOptions
+	getUsersErr           *model.AppError
+	hasPermission         bool
+	channel               *model.Channel
+	channelErr            *model.AppError
+	directChannelStarted  chan struct{}
+	continueDirectChannel chan struct{}
+	directChannelOnce     sync.Once
+	createdPosts          []*model.Post
+	postCreated           chan *model.Post
+	createErr             *model.AppError
+	kv                    map[string][]byte
+	kvGetErr              *model.AppError
+	kvSetErr              *model.AppError
 }
 
 func (f *fakeMattermostAPI) EnsureBotUser(bot *model.Bot) (string, error) {
@@ -591,6 +885,10 @@ func (f *fakeMattermostAPI) GetConfig() *model.Config {
 }
 
 func (f *fakeMattermostAPI) GetPost(_ string) (*model.Post, *model.AppError) {
+	if f.getPostStarted != nil {
+		f.getPostStarted <- struct{}{}
+		<-f.continueGetPost
+	}
 	return f.post, f.postErr
 }
 
@@ -619,11 +917,20 @@ func (f *fakeMattermostAPI) GetUsers(options *model.UserGetOptions) ([]*model.Us
 }
 
 func (f *fakeMattermostAPI) GetDirectChannel(_, _ string) (*model.Channel, *model.AppError) {
+	if f.directChannelStarted != nil {
+		f.directChannelOnce.Do(func() {
+			f.directChannelStarted <- struct{}{}
+			<-f.continueDirectChannel
+		})
+	}
 	return f.channel, f.channelErr
 }
 
 func (f *fakeMattermostAPI) CreatePost(post *model.Post) (*model.Post, *model.AppError) {
 	f.createdPosts = append(f.createdPosts, post)
+	if f.postCreated != nil {
+		f.postCreated <- post
+	}
 	return post, f.createErr
 }
 
@@ -632,18 +939,24 @@ func (f *fakeMattermostAPI) HasPermissionTo(_ string, _ *model.Permission) bool 
 }
 
 func (f *fakeMattermostAPI) KVGet(key string) ([]byte, *model.AppError) {
-	return f.kv[key], f.kvGetErr
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]byte(nil), f.kv[key]...), f.kvGetErr
 }
 
 func (f *fakeMattermostAPI) KVSet(key string, value []byte) *model.AppError {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.kv == nil {
 		f.kv = map[string][]byte{}
 	}
-	f.kv[key] = value
+	f.kv[key] = append([]byte(nil), value...)
 	return f.kvSetErr
 }
 
 func (f *fakeMattermostAPI) KVSetWithOptions(key string, value []byte, options model.PluginKVSetOptions) (bool, *model.AppError) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.kvSetErr != nil {
 		return false, f.kvSetErr
 	}
@@ -659,22 +972,26 @@ func (f *fakeMattermostAPI) KVSetWithOptions(key string, value []byte, options m
 			return false, nil
 		}
 	}
-	f.kv[key] = value
+	f.kv[key] = append([]byte(nil), value...)
 	return true, nil
 }
 
 func (f *fakeMattermostAPI) KVCompareAndSet(key string, oldValue, newValue []byte) (bool, *model.AppError) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.kvSetErr != nil {
 		return false, f.kvSetErr
 	}
 	if string(f.kv[key]) != string(oldValue) {
 		return false, nil
 	}
-	f.kv[key] = newValue
+	f.kv[key] = append([]byte(nil), newValue...)
 	return true, nil
 }
 
 func (f *fakeMattermostAPI) KVCompareAndDelete(key string, oldValue []byte) (bool, *model.AppError) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if string(f.kv[key]) != string(oldValue) {
 		return false, nil
 	}

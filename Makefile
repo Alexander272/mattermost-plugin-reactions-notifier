@@ -1,14 +1,20 @@
 GO ?= go
 PLUGIN_ID := com.github.sechexx.reactions-notifier
-VERSION ?= 0.6.0
+VERSION ?= 0.7.0
+LANGUAGE ?= ru
+PACKAGE ?= RUS
+MANIFEST ?= plugin.rus.json
 DIST_DIR := dist
 BUNDLE_DIR := $(DIST_DIR)/$(PLUGIN_ID)
 SERVER_DIST_DIR := $(BUNDLE_DIR)/server/dist
 
-.PHONY: test vet build package source-zip release clean
+.PHONY: test test-eng vet build package package-language source-zip release clean
 
 test:
 	$(GO) test ./...
+
+test-eng:
+	$(GO) test -ldflags="-X main.buildLanguage=en" ./...
 
 vet:
 	$(GO) vet ./...
@@ -16,13 +22,17 @@ vet:
 build:
 	rm -rf $(BUNDLE_DIR)
 	mkdir -p $(SERVER_DIST_DIR)
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -ldflags="-s -w" -o $(SERVER_DIST_DIR)/plugin-linux-amd64 ./server
-	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 $(GO) build -trimpath -ldflags="-s -w" -o $(SERVER_DIST_DIR)/plugin-linux-arm64 ./server
-	cp plugin.json $(BUNDLE_DIR)/plugin.json
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -ldflags="-s -w -X main.buildLanguage=$(LANGUAGE)" -o $(SERVER_DIST_DIR)/plugin-linux-amd64 ./server
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 $(GO) build -trimpath -ldflags="-s -w -X main.buildLanguage=$(LANGUAGE)" -o $(SERVER_DIST_DIR)/plugin-linux-arm64 ./server
+	cp $(MANIFEST) $(BUNDLE_DIR)/plugin.json
 
-package: build
+package:
+	$(MAKE) package-language VERSION=$(VERSION) LANGUAGE=ru PACKAGE=RUS MANIFEST=plugin.rus.json
+	$(MAKE) package-language VERSION=$(VERSION) LANGUAGE=en PACKAGE=ENG MANIFEST=plugin.json
+
+package-language: build
 	mkdir -p $(DIST_DIR)
-	tar -C $(DIST_DIR) -czf $(DIST_DIR)/$(PLUGIN_ID)-$(VERSION).tar.gz $(PLUGIN_ID)
+	tar -C $(DIST_DIR) -czf $(DIST_DIR)/$(PLUGIN_ID)-$(PACKAGE)-$(VERSION).tar.gz $(PLUGIN_ID)
 
 source-zip:
 	mkdir -p $(DIST_DIR)
@@ -31,6 +41,7 @@ source-zip:
 release:
 	$(MAKE) clean
 	$(MAKE) test
+	$(MAKE) test-eng
 	$(MAKE) vet
 	$(MAKE) package VERSION=$(VERSION)
 	$(MAKE) source-zip VERSION=$(VERSION)

@@ -25,8 +25,9 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           MANIFEST_VERSION="$(jq -r '.version' plugin.json)"
-          if [ "$VERSION" != "$MANIFEST_VERSION" ]; then
-            echo "Tag version $VERSION does not match plugin.json version $MANIFEST_VERSION"
+          RUS_MANIFEST_VERSION="$(jq -r '.version' plugin.rus.json)"
+          if [ "$VERSION" != "$MANIFEST_VERSION" ] || [ "$VERSION" != "$RUS_MANIFEST_VERSION" ]; then
+            echo "Tag version $VERSION does not match manifest versions: ENG=$MANIFEST_VERSION RUS=$RUS_MANIFEST_VERSION"
             exit 1
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
