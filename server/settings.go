@@ -49,6 +49,15 @@ func (p *Plugin) handleNotificationSettings(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "invalid action", http.StatusBadRequest)
 		return
 	}
+	updateControl := true
+	if value, exists := request.Context["update_control"]; exists {
+		var valid bool
+		updateControl, valid = value.(bool)
+		if !valid {
+			http.Error(w, "invalid action", http.StatusBadRequest)
+			return
+		}
+	}
 
 	controlPost, appErr := p.api.GetPost(request.PostId)
 	if appErr != nil || controlPost == nil || controlPost.UserId != p.botID || controlPost.ChannelId != request.ChannelId {
@@ -72,8 +81,12 @@ func (p *Plugin) handleNotificationSettings(w http.ResponseWriter, r *http.Reque
 		status = "Уведомления о реакциях включены."
 	}
 	response := &model.PostActionIntegrationResponse{
-		Update:        p.notificationSettingsPost("", enabled),
 		EphemeralText: status,
+	}
+	if updateControl {
+		response.Update = p.notificationSettingsPost("", enabled)
+	} else {
+		response.Update = p.updatedReactionNotification(controlPost, enabled)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(response); err != nil && p.API != nil {
@@ -157,12 +170,8 @@ func (p *Plugin) sendOnboarding(username string) error {
 
 func (p *Plugin) notificationSettingsPost(channelID string, enabled bool) *model.Post {
 	message := "Если вы хотите получать уведомления о реакциях на ваши сообщения, включите их кнопкой ниже. По умолчанию уведомления выключены."
-	buttonName := "Включить уведомления"
-	buttonStyle := "primary"
 	if enabled {
 		message = "Уведомления о реакциях на ваши сообщения включены."
-		buttonName = "Выключить уведомления"
-		buttonStyle = "danger"
 	}
 
 	post := &model.Post{
@@ -172,18 +181,42 @@ func (p *Plugin) notificationSettingsPost(channelID string, enabled bool) *model
 	}
 	model.ParseSlackAttachment(post, []*model.SlackAttachment{{
 		Fallback: message,
-		Actions: []*model.PostAction{{
-			Id:    "notificationsToggle",
-			Type:  model.PostActionTypeButton,
-			Name:  buttonName,
-			Style: buttonStyle,
-			Integration: &model.PostActionIntegration{
-				URL: "/plugins/" + pluginID + notificationSettingsPath,
-				Context: map[string]any{
-					"enabled": !enabled,
-				},
-			},
-		}},
+		Actions:  []*model.PostAction{p.notificationAction(!enabled, true)},
 	}})
 	return post
+}
+
+func (p *Plugin) notificationAction(enabled, updateControl bool) *model.PostAction {
+	buttonName := "Выключить уведомления"
+	buttonStyle := "danger"
+	if enabled {
+		buttonName = "Включить уведомления"
+		buttonStyle = "primary"
+	}
+	return &model.PostAction{
+		Id:    "notificationsToggle",
+		Type:  model.PostActionTypeButton,
+		Name:  buttonName,
+		Style: buttonStyle,
+		Integration: &model.PostActionIntegration{
+			URL: "/plugins/" + pluginID + notificationSettingsPath,
+			Context: map[string]any{
+				"enabled":        enabled,
+				"update_control": updateControl,
+			},
+		},
+	}
+}
+
+func (p *Plugin) updatedReactionNotification(post *model.Post, enabled bool) *model.Post {
+	update := post.Clone()
+	attachments := post.Attachments()
+	updatedAttachments := make([]*model.SlackAttachment, 0, len(attachments))
+	for _, attachment := range attachments {
+		attachmentCopy := *attachment
+		attachmentCopy.Actions = []*model.PostAction{p.notificationAction(!enabled, false)}
+		updatedAttachments = append(updatedAttachments, &attachmentCopy)
+	}
+	model.ParseSlackAttachment(update, updatedAttachments)
+	return update
 }

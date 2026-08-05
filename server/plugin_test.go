@@ -44,7 +44,7 @@ func TestOnActivateEnsuresBotAndSendsOnboarding(t *testing.T) {
 	if len(api.createdPosts) != 1 {
 		t.Fatalf("created posts = %d, want 1", len(api.createdPosts))
 	}
-	assertSettingsButton(t, api.createdPosts[0], "Включить уведомления", true)
+	assertSettingsButton(t, api.createdPosts[0], "Включить уведомления", true, true)
 	if string(api.kv[onboardingKeyPrefix+"author-id"]) != "sent" {
 		t.Fatal("onboarding marker was not saved")
 	}
@@ -125,8 +125,16 @@ func TestNotifyReactionSendsMentionAndPermalinkWhenEnabled(t *testing.T) {
 	t.Parallel()
 
 	api := &fakeMattermostAPI{
-		post:    &model.Post{Id: testPostID, UserId: "author-id"},
-		user:    &model.User{Id: "reactor-id", Username: "alice"},
+		post: &model.Post{
+			Id:       testPostID,
+			UserId:   "author-id",
+			Message:  "Исходное сообщение",
+			CreateAt: 1720000000000,
+		},
+		users: map[string]*model.User{
+			"reactor-id": {Id: "reactor-id", Username: "alice"},
+			"author-id":  {Id: "author-id", Username: "v.peyter", FirstName: "Владислав", LastName: "Пейтер"},
+		},
 		channel: &model.Channel{Id: "dm-id"},
 		kv: map[string][]byte{
 			preferenceKeyPrefix + "author-id": []byte("true"),
@@ -153,9 +161,19 @@ func TestNotifyReactionSendsMentionAndPermalinkWhenEnabled(t *testing.T) {
 	if createdPost.Message != wantMessage {
 		t.Fatalf("message = %q, want %q", createdPost.Message, wantMessage)
 	}
-	if len(createdPost.Attachments()) != 0 {
-		t.Fatal("reaction notification must not have attachments because they suppress permalink previews")
+	attachments := createdPost.Attachments()
+	if len(attachments) != 1 {
+		t.Fatalf("attachments = %d, want 1", len(attachments))
 	}
+	attachment := attachments[0]
+	wantPermalink := testSiteURL + "/_redirect/pl/" + testPostID
+	if attachment.AuthorName != "Владислав Пейтер" || attachment.AuthorIcon != testSiteURL+"/api/v4/users/author-id/image" {
+		t.Fatalf("unexpected attachment author: %#v", attachment)
+	}
+	if attachment.TitleLink != wantPermalink || attachment.Text != "Исходное сообщение" || attachment.Footer != "Исходное сообщение" {
+		t.Fatalf("unexpected source post context: %#v", attachment)
+	}
+	assertSettingsButton(t, createdPost, "Выключить уведомления", false, false)
 }
 
 func TestNotifyReactionSkipsOwnReaction(t *testing.T) {
@@ -232,9 +250,55 @@ func TestNotificationSettingsButton(t *testing.T) {
 			if err := json.NewDecoder(w.Body).Decode(&response); err != nil {
 				t.Fatalf("decode response: %v", err)
 			}
-			assertSettingsButton(t, response.Update, tc.buttonName, tc.nextValue)
+			assertSettingsButton(t, response.Update, tc.buttonName, tc.nextValue, true)
 		})
 	}
+}
+
+func TestReactionNotificationButtonPreservesPostAndChangesToEnable(t *testing.T) {
+	t.Parallel()
+
+	p := &Plugin{botID: "bot-id"}
+	notificationPost := &model.Post{
+		Id:        "notification-id",
+		UserId:    "bot-id",
+		ChannelId: "dm-id",
+		Message:   "Уведомление о реакции",
+	}
+	model.ParseSlackAttachment(notificationPost, []*model.SlackAttachment{{
+		Text:    "Исходное сообщение",
+		Actions: []*model.PostAction{p.notificationAction(false, false)},
+	}})
+	api := &fakeMattermostAPI{
+		post:    notificationPost,
+		channel: &model.Channel{Id: "dm-id"},
+		kv:      map[string][]byte{preferenceKeyPrefix + "author-id": []byte("true")},
+	}
+	p.api = api
+	body := []byte(`{"user_id":"author-id","post_id":"notification-id","channel_id":"dm-id","context":{"enabled":false,"update_control":false}}`)
+	r := httptest.NewRequest(http.MethodPost, notificationSettingsPath, bytes.NewReader(body))
+	r.Header.Set("Mattermost-User-Id", "author-id")
+	w := httptest.NewRecorder()
+
+	p.ServeHTTP(nil, w, r)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d; body = %s", w.Code, http.StatusOK, w.Body.String())
+	}
+	if got := string(api.kv[preferenceKeyPrefix+"author-id"]); got != "false" {
+		t.Fatalf("stored preference = %q, want false", got)
+	}
+	var response model.PostActionIntegrationResponse
+	if err := json.NewDecoder(w.Body).Decode(&response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if response.Update == nil || response.Update.Message != notificationPost.Message {
+		t.Fatalf("reaction notification content was not preserved: %#v", response.Update)
+	}
+	if attachments := response.Update.Attachments(); len(attachments) != 1 || attachments[0].Text != "Исходное сообщение" {
+		t.Fatalf("reaction context was not preserved: %#v", attachments)
+	}
+	assertSettingsButton(t, response.Update, "Включить уведомления", true, false)
 }
 
 func TestNotificationSettingsRejectsAnotherUser(t *testing.T) {
@@ -254,7 +318,7 @@ func TestNotificationSettingsRejectsAnotherUser(t *testing.T) {
 	}
 }
 
-func assertSettingsButton(t *testing.T, post *model.Post, wantName string, wantEnabled bool) {
+func assertSettingsButton(t *testing.T, post *model.Post, wantName string, wantEnabled, wantUpdateControl bool) {
 	t.Helper()
 	if post == nil {
 		t.Fatal("settings post is nil")
@@ -274,6 +338,9 @@ func assertSettingsButton(t *testing.T, post *model.Post, wantName string, wantE
 	if action.Integration == nil || action.Integration.Context["enabled"] != wantEnabled {
 		t.Fatalf("unexpected button integration: %#v", action.Integration)
 	}
+	if action.Integration.Context["update_control"] != wantUpdateControl {
+		t.Fatalf("update_control = %v, want %v", action.Integration.Context["update_control"], wantUpdateControl)
+	}
 }
 
 func testConfig() *model.Config {
@@ -291,6 +358,7 @@ type fakeMattermostAPI struct {
 	postErr            *model.AppError
 	user               *model.User
 	userErr            *model.AppError
+	users              map[string]*model.User
 	userByUsername     *model.User
 	usernameErr        *model.AppError
 	requestedUsernames []string
@@ -317,7 +385,10 @@ func (f *fakeMattermostAPI) GetPost(_ string) (*model.Post, *model.AppError) {
 	return f.post, f.postErr
 }
 
-func (f *fakeMattermostAPI) GetUser(_ string) (*model.User, *model.AppError) {
+func (f *fakeMattermostAPI) GetUser(userID string) (*model.User, *model.AppError) {
+	if user, ok := f.users[userID]; ok {
+		return user, f.userErr
+	}
 	return f.user, f.userErr
 }
 

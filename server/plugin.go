@@ -116,6 +116,13 @@ func (p *Plugin) notifyReaction(reaction *model.Reaction) error {
 	if reactingUser == nil || reactingUser.Username == "" {
 		return errors.New("reacting user has no username")
 	}
+	sourceAuthor, appErr := p.api.GetUser(sourcePost.UserId)
+	if appErr != nil {
+		return fmt.Errorf("get source post author: %w", appErr)
+	}
+	if sourceAuthor == nil || sourceAuthor.Username == "" {
+		return errors.New("source post author has no username")
+	}
 
 	directChannel, appErr := p.api.GetDirectChannel(p.botID, sourcePost.UserId)
 	if appErr != nil {
@@ -125,18 +132,33 @@ func (p *Plugin) notifyReaction(reaction *model.Reaction) error {
 		return errors.New("direct channel has no id")
 	}
 
+	permalink := fmt.Sprintf("%s/_redirect/pl/%s", p.siteURL, reaction.PostId)
 	message := fmt.Sprintf(
-		"@%s поставил реакцию :%s: на ваше сообщение:\n\n%s/_redirect/pl/%s",
+		"@%s поставил реакцию :%s: на ваше сообщение:\n\n%s",
 		reactingUser.Username,
 		reaction.EmojiName,
-		p.siteURL,
-		reaction.PostId,
+		permalink,
 	)
-	_, appErr = p.api.CreatePost(&model.Post{
+	notificationPost := &model.Post{
 		ChannelId: directChannel.Id,
 		UserId:    p.botID,
 		Message:   message,
-	})
+	}
+	footer := "Исходное сообщение"
+	if sourcePost.RootId != "" {
+		footer = "Ответ в треде"
+	}
+	model.ParseSlackAttachment(notificationPost, []*model.SlackAttachment{{
+		AuthorName: sourceAuthor.GetDisplayName(model.ShowNicknameFullName),
+		AuthorIcon: fmt.Sprintf("%s/api/v4/users/%s/image", p.siteURL, sourceAuthor.Id),
+		Title:      "Перейти к сообщению",
+		TitleLink:  permalink,
+		Text:       sourcePost.Message,
+		Footer:     footer,
+		Timestamp:  sourcePost.CreateAt / 1000,
+		Actions:    []*model.PostAction{p.notificationAction(false, false)},
+	}})
+	_, appErr = p.api.CreatePost(notificationPost)
 	if appErr != nil {
 		return fmt.Errorf("create notification post: %w", appErr)
 	}
