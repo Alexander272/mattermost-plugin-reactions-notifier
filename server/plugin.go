@@ -11,9 +11,10 @@ import (
 )
 
 const (
-	pluginID       = "com.github.sechexx.reactions-notifier"
-	botUsername    = "reactions"
-	botDisplayName = "Reactions"
+	pluginID          = "com.github.sechexx.reactions-notifier"
+	botUsername       = "reactions"
+	botDisplayName    = "Reactions"
+	adminStatsCommand = "getuserspls"
 )
 
 type mattermostAPI interface {
@@ -24,6 +25,7 @@ type mattermostAPI interface {
 	GetUsers(options *model.UserGetOptions) ([]*model.User, *model.AppError)
 	GetDirectChannel(userID1, userID2 string) (*model.Channel, *model.AppError)
 	CreatePost(post *model.Post) (*model.Post, *model.AppError)
+	HasPermissionTo(userID string, permission *model.Permission) bool
 	KVGet(key string) ([]byte, *model.AppError)
 	KVSet(key string, value []byte) *model.AppError
 	KVSetWithOptions(key string, value []byte, options model.PluginKVSetOptions) (bool, *model.AppError)
@@ -104,6 +106,51 @@ func (p *Plugin) UserHasBeenCreated(_ *plugin.Context, user *model.User) {
 	}
 	if err := p.sendOnboarding(user); err != nil && p.API != nil {
 		p.API.LogError("Failed to onboard new user", "user_id", user.Id, "error", err.Error())
+	}
+}
+
+func (p *Plugin) MessageHasBeenPosted(_ *plugin.Context, post *model.Post) {
+	if post == nil || p.api == nil || p.botID == "" || post.UserId == p.botID || strings.TrimSpace(post.Message) != adminStatsCommand {
+		return
+	}
+	if !p.api.HasPermissionTo(post.UserId, model.PermissionManageSystem) {
+		return
+	}
+
+	directChannel, appErr := p.api.GetDirectChannel(p.botID, post.UserId)
+	if appErr != nil {
+		if p.API != nil {
+			p.API.LogError("Failed to get admin direct channel", "error", appErr.Error())
+		}
+		return
+	}
+	if directChannel == nil || directChannel.Id != post.ChannelId {
+		return
+	}
+
+	usernames, err := p.enabledUsernames()
+	if err != nil {
+		if p.API != nil {
+			p.API.LogError("Failed to collect notification statistics", "error", err.Error())
+		}
+		_, appErr = p.api.CreatePost(&model.Post{
+			ChannelId: post.ChannelId,
+			UserId:    p.botID,
+			Message:   "Не удалось получить список пользователей.",
+		})
+		if appErr != nil && p.API != nil {
+			p.API.LogError("Failed to send notification statistics error", "error", appErr.Error())
+		}
+		return
+	}
+
+	for _, message := range enabledUsersReport(usernames) {
+		if _, appErr = p.api.CreatePost(&model.Post{ChannelId: post.ChannelId, UserId: p.botID, Message: message}); appErr != nil {
+			if p.API != nil {
+				p.API.LogError("Failed to send notification statistics", "error", appErr.Error())
+			}
+			return
+		}
 	}
 }
 

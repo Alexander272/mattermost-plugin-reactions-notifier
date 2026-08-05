@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/mattermost/mattermost/server/public/model"
@@ -170,6 +171,72 @@ func TestUserHasBeenCreatedSendsOnboardingOnce(t *testing.T) {
 	}
 	if string(api.kv[onboardingKeyPrefix+user.Id]) != "sent" {
 		t.Fatal("new user onboarding marker was not saved")
+	}
+}
+
+func TestAdminStatsCommandReportsEnabledUsers(t *testing.T) {
+	t.Parallel()
+
+	api := &fakeMattermostAPI{
+		hasPermission: true,
+		listedUsers: []*model.User{
+			{Id: "charlie-id", Username: "charlie"},
+			{Id: "alice-id", Username: "alice"},
+			{Id: "disabled-id", Username: "disabled"},
+			{Id: "bot-user-id", Username: "enabled-bot", IsBot: true},
+		},
+		channel: &model.Channel{Id: "dm-id"},
+		kv: map[string][]byte{
+			preferenceKeyPrefix + "alice-id":    []byte("true"),
+			preferenceKeyPrefix + "charlie-id":  []byte("true"),
+			preferenceKeyPrefix + "disabled-id": []byte("false"),
+			preferenceKeyPrefix + "bot-user-id": []byte("true"),
+		},
+	}
+	p := &Plugin{api: api, botID: "bot-id"}
+
+	p.MessageHasBeenPosted(nil, &model.Post{UserId: "admin-id", ChannelId: "dm-id", Message: " getuserspls "})
+
+	if len(api.createdPosts) != 1 {
+		t.Fatalf("created posts = %d, want 1", len(api.createdPosts))
+	}
+	report := api.createdPosts[0]
+	if report.UserId != "bot-id" || report.ChannelId != "dm-id" {
+		t.Fatalf("unexpected report destination: %#v", report)
+	}
+	if report.Message != "Уведомления включили: **2**\n`alice`\n`charlie`" {
+		t.Fatalf("report message = %q", report.Message)
+	}
+	if strings.Contains(report.Message, "@") {
+		t.Fatalf("report must not mention users: %q", report.Message)
+	}
+}
+
+func TestAdminStatsCommandRequiresPermissionAndBotDirectMessage(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name          string
+		hasPermission bool
+		channelID     string
+	}{
+		{name: "non-admin", hasPermission: false, channelID: "dm-id"},
+		{name: "public-channel", hasPermission: true, channelID: "public-id"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := &fakeMattermostAPI{
+				hasPermission: tc.hasPermission,
+				channel:       &model.Channel{Id: "dm-id"},
+				kv:            map[string][]byte{},
+			}
+			p := &Plugin{api: api, botID: "bot-id"}
+
+			p.MessageHasBeenPosted(nil, &model.Post{UserId: "user-id", ChannelId: tc.channelID, Message: adminStatsCommand})
+
+			if len(api.createdPosts) != 0 {
+				t.Fatalf("created posts = %d, want 0", len(api.createdPosts))
+			}
+		})
 	}
 }
 
@@ -477,6 +544,7 @@ type fakeMattermostAPI struct {
 	listedUsers     []*model.User
 	getUsersOptions []*model.UserGetOptions
 	getUsersErr     *model.AppError
+	hasPermission   bool
 	channel         *model.Channel
 	channelErr      *model.AppError
 	createdPosts    []*model.Post
@@ -531,6 +599,10 @@ func (f *fakeMattermostAPI) GetDirectChannel(_, _ string) (*model.Channel, *mode
 func (f *fakeMattermostAPI) CreatePost(post *model.Post) (*model.Post, *model.AppError) {
 	f.createdPosts = append(f.createdPosts, post)
 	return post, f.createErr
+}
+
+func (f *fakeMattermostAPI) HasPermissionTo(_ string, _ *model.Permission) bool {
+	return f.hasPermission
 }
 
 func (f *fakeMattermostAPI) KVGet(key string) ([]byte, *model.AppError) {

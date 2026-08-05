@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
@@ -23,6 +25,7 @@ const (
 	onboardingSendInterval   = 50 * time.Millisecond
 	onboardingPollInterval   = time.Minute
 	onboardingRunInterval    = 15 * time.Minute
+	adminReportMaxLength     = 12000
 )
 
 type cancellableMutex interface {
@@ -179,6 +182,56 @@ func (p *Plugin) setNotificationsEnabled(userID string, enabled bool) error {
 		return fmt.Errorf("save notification preference: %w", appErr)
 	}
 	return nil
+}
+
+func (p *Plugin) enabledUsernames() ([]string, error) {
+	var usernames []string
+	for page := 0; ; page++ {
+		users, appErr := p.api.GetUsers(&model.UserGetOptions{
+			Page:    page,
+			PerPage: onboardingPageSize,
+			Active:  true,
+		})
+		if appErr != nil {
+			return nil, fmt.Errorf("get active users page %d: %w", page, appErr)
+		}
+		for _, user := range users {
+			if !shouldOnboard(user) || user.Username == "" {
+				continue
+			}
+			enabled, err := p.notificationsEnabled(user.Id)
+			if err != nil {
+				return nil, fmt.Errorf("get notification preference for user %s: %w", user.Id, err)
+			}
+			if enabled {
+				usernames = append(usernames, user.Username)
+			}
+		}
+		if len(users) < onboardingPageSize {
+			break
+		}
+	}
+	sort.Strings(usernames)
+	return usernames, nil
+}
+
+func enabledUsersReport(usernames []string) []string {
+	header := fmt.Sprintf("Уведомления включили: **%d**", len(usernames))
+	if len(usernames) == 0 {
+		return []string{header + "\n\nСписок пуст."}
+	}
+
+	messages := make([]string, 0, 1)
+	current := header
+	for _, username := range usernames {
+		line := "\n`" + strings.ReplaceAll(username, "`", "") + "`"
+		if len(current)+len(line) > adminReportMaxLength {
+			messages = append(messages, current)
+			current = "Продолжение списка:"
+		}
+		current += line
+	}
+	return append(messages, current)
 }
 
 func (p *Plugin) onboardExistingUsers(ctx context.Context) error {
