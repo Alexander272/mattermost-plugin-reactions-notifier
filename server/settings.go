@@ -1,22 +1,90 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
+	"github.com/mattermost/mattermost/server/public/pluginapi/cluster"
 )
 
 const (
 	notificationSettingsPath = "/api/v1/notifications"
 	preferenceKeyPrefix      = "notifications_enabled_"
 	onboardingKeyPrefix      = "onboarding_v1_"
+	onboardingLastRunKey     = "onboarding_last_run"
+	onboardingPageSize       = 100
+	onboardingSendInterval   = 50 * time.Millisecond
+	onboardingPollInterval   = time.Minute
+	onboardingRunInterval    = 15 * time.Minute
 )
 
-var onboardingUsernames = []string{"v.peyter"}
+type cancellableMutex interface {
+	LockWithContext(ctx context.Context) error
+	Unlock()
+}
+
+type backgroundJob struct {
+	done chan struct{}
+}
+
+func (j *backgroundJob) Close() error {
+	<-j.done
+	return nil
+}
+
+func (p *Plugin) startOnboardingReconciler(ctx context.Context) (scheduledJob, error) {
+	mutex, err := cluster.NewMutex(p.API, "onboard_users")
+	if err != nil {
+		return nil, fmt.Errorf("create onboarding mutex: %w", err)
+	}
+	job := &backgroundJob{done: make(chan struct{})}
+	go func() {
+		defer close(job.done)
+		timer := time.NewTimer(0)
+		defer timer.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-timer.C:
+			}
+			if err := p.reconcileExistingUsers(ctx, mutex); err != nil && !errors.Is(err, context.Canceled) && p.API != nil {
+				p.API.LogError("Failed to onboard existing users", "error", err.Error())
+			}
+			timer.Reset(onboardingPollInterval)
+		}
+	}()
+	return job, nil
+}
+
+func (p *Plugin) reconcileExistingUsers(ctx context.Context, mutex cancellableMutex) error {
+	if err := mutex.LockWithContext(ctx); err != nil {
+		return err
+	}
+	defer mutex.Unlock()
+
+	lastRunValue, appErr := p.api.KVGet(onboardingLastRunKey)
+	if appErr != nil {
+		return fmt.Errorf("get onboarding last run: %w", appErr)
+	}
+	if lastRun, err := strconv.ParseInt(string(lastRunValue), 10, 64); err == nil && time.Since(time.UnixMilli(lastRun)) < onboardingRunInterval {
+		return nil
+	}
+	if err := p.onboardExistingUsers(ctx); err != nil {
+		return err
+	}
+	if appErr := p.api.KVSet(onboardingLastRunKey, []byte(strconv.FormatInt(time.Now().UnixMilli(), 10))); appErr != nil {
+		return fmt.Errorf("save onboarding last run: %w", appErr)
+	}
+	return nil
+}
 
 func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost || r.URL.Path != notificationSettingsPath {
@@ -113,12 +181,56 @@ func (p *Plugin) setNotificationsEnabled(userID string, enabled bool) error {
 	return nil
 }
 
-func (p *Plugin) sendOnboarding(username string) error {
-	user, appErr := p.api.GetUserByUsername(username)
-	if appErr != nil {
-		return fmt.Errorf("get onboarding user: %w", appErr)
+func (p *Plugin) onboardExistingUsers(ctx context.Context) error {
+	ticker := time.NewTicker(onboardingSendInterval)
+	defer ticker.Stop()
+	for page := 0; ; page++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		users, appErr := p.api.GetUsers(&model.UserGetOptions{
+			Page:    page,
+			PerPage: onboardingPageSize,
+			Active:  true,
+		})
+		if appErr != nil {
+			return fmt.Errorf("get active users page %d: %w", page, appErr)
+		}
+		for _, user := range users {
+			if !shouldOnboard(user) {
+				continue
+			}
+			marker, appErr := p.api.KVGet(onboardingKeyPrefix + user.Id)
+			if appErr != nil {
+				if p.API != nil {
+					p.API.LogError("Failed to check onboarding marker", "user_id", user.Id, "error", appErr.Error())
+				}
+				continue
+			}
+			if len(marker) != 0 {
+				continue
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-ticker.C:
+			}
+			if err := p.sendOnboarding(user); err != nil && p.API != nil {
+				p.API.LogError("Failed to send onboarding message", "user_id", user.Id, "error", err.Error())
+			}
+		}
+		if len(users) < onboardingPageSize {
+			return nil
+		}
 	}
-	if user == nil || user.Id == "" {
+}
+
+func shouldOnboard(user *model.User) bool {
+	return user != nil && user.Id != "" && user.DeleteAt == 0 && !user.IsBot && !user.IsRemote()
+}
+
+func (p *Plugin) sendOnboarding(user *model.User) error {
+	if !shouldOnboard(user) {
 		return errors.New("onboarding user has no id")
 	}
 

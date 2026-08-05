@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -20,7 +21,7 @@ type mattermostAPI interface {
 	GetConfig() *model.Config
 	GetPost(postID string) (*model.Post, *model.AppError)
 	GetUser(userID string) (*model.User, *model.AppError)
-	GetUserByUsername(username string) (*model.User, *model.AppError)
+	GetUsers(options *model.UserGetOptions) ([]*model.User, *model.AppError)
 	GetDirectChannel(userID1, userID2 string) (*model.Channel, *model.AppError)
 	CreatePost(post *model.Post) (*model.Post, *model.AppError)
 	KVGet(key string) ([]byte, *model.AppError)
@@ -30,12 +31,22 @@ type mattermostAPI interface {
 	KVCompareAndDelete(key string, oldValue []byte) (bool, *model.AppError)
 }
 
+type scheduledJob interface {
+	Close() error
+}
+
+type onboardingStarter func(ctx context.Context) (scheduledJob, error)
+
 type Plugin struct {
 	plugin.MattermostPlugin
 
 	api     mattermostAPI
 	botID   string
 	siteURL string
+
+	onboardingCancel context.CancelFunc
+	onboardingJob    scheduledJob
+	startOnboarding  onboardingStarter
 }
 
 func (p *Plugin) OnActivate() error {
@@ -62,12 +73,38 @@ func (p *Plugin) OnActivate() error {
 	}
 
 	p.botID = botID
-	for _, username := range onboardingUsernames {
-		if err := p.sendOnboarding(username); err != nil && p.API != nil {
-			p.API.LogError("Failed to send onboarding message", "username", username, "error", err.Error())
-		}
+	ctx, cancel := context.WithCancel(context.Background())
+	p.onboardingCancel = cancel
+	start := p.startOnboarding
+	if start == nil {
+		start = p.startOnboardingReconciler
+	}
+	job, err := start(ctx)
+	if err != nil {
+		cancel()
+		return fmt.Errorf("schedule user onboarding: %w", err)
+	}
+	p.onboardingJob = job
+	return nil
+}
+
+func (p *Plugin) OnDeactivate() error {
+	if p.onboardingCancel != nil {
+		p.onboardingCancel()
+	}
+	if p.onboardingJob != nil {
+		return p.onboardingJob.Close()
 	}
 	return nil
+}
+
+func (p *Plugin) UserHasBeenCreated(_ *plugin.Context, user *model.User) {
+	if !shouldOnboard(user) {
+		return
+	}
+	if err := p.sendOnboarding(user); err != nil && p.API != nil {
+		p.API.LogError("Failed to onboard new user", "user_id", user.Id, "error", err.Error())
+	}
 }
 
 func (p *Plugin) ReactionHasBeenAdded(_ *plugin.Context, reaction *model.Reaction) {

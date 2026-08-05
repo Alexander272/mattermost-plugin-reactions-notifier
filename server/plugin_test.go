@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -18,13 +19,19 @@ func TestOnActivateEnsuresBotAndSendsOnboarding(t *testing.T) {
 	t.Parallel()
 
 	api := &fakeMattermostAPI{
-		botID:          "bot-id",
-		config:         testConfig(),
-		userByUsername: &model.User{Id: "author-id", Username: "v.peyter"},
-		channel:        &model.Channel{Id: "dm-id"},
-		kv:             map[string][]byte{},
+		botID:  "bot-id",
+		config: testConfig(),
+		listedUsers: []*model.User{
+			{Id: "author-id", Username: "v.peyter"},
+			{Id: "alice-id", Username: "alice"},
+			{Id: "bot-user-id", Username: "another-bot", IsBot: true},
+			{Id: "deleted-id", Username: "deleted", DeleteAt: 1},
+			{Id: "remote-id", Username: "remote", RemoteId: model.NewString("remote-cluster")},
+		},
+		channel: &model.Channel{Id: "dm-id"},
+		kv:      map[string][]byte{},
 	}
-	p := &Plugin{api: api}
+	p := newTestPlugin(api)
 
 	if err := p.OnActivate(); err != nil {
 		t.Fatalf("OnActivate() error = %v", err)
@@ -38,15 +45,23 @@ func TestOnActivateEnsuresBotAndSendsOnboarding(t *testing.T) {
 	if api.ensuredBot == nil || api.ensuredBot.Username != botUsername || api.ensuredBot.DisplayName != botDisplayName {
 		t.Fatalf("unexpected bot: %#v", api.ensuredBot)
 	}
-	if len(api.requestedUsernames) != 1 || api.requestedUsernames[0] != "v.peyter" {
-		t.Fatalf("requested usernames = %v, want [v.peyter]", api.requestedUsernames)
+	if len(api.getUsersOptions) == 0 || !api.getUsersOptions[0].Active || api.getUsersOptions[0].PerPage != onboardingPageSize {
+		t.Fatalf("unexpected user list options: %#v", api.getUsersOptions)
 	}
-	if len(api.createdPosts) != 1 {
-		t.Fatalf("created posts = %d, want 1", len(api.createdPosts))
+	if len(api.createdPosts) != 2 {
+		t.Fatalf("created posts = %d, want 2", len(api.createdPosts))
 	}
 	assertSettingsButton(t, api.createdPosts[0], "Включить уведомления", true, true)
 	if string(api.kv[onboardingKeyPrefix+"author-id"]) != "sent" {
-		t.Fatal("onboarding marker was not saved")
+		t.Fatal("v.peyter onboarding marker was not saved")
+	}
+	if string(api.kv[onboardingKeyPrefix+"alice-id"]) != "sent" {
+		t.Fatal("alice onboarding marker was not saved")
+	}
+	for _, userID := range []string{"bot-user-id", "deleted-id", "remote-id"} {
+		if _, exists := api.kv[onboardingKeyPrefix+userID]; exists {
+			t.Fatalf("ineligible user %s received onboarding", userID)
+		}
 	}
 }
 
@@ -54,14 +69,14 @@ func TestOnActivateDoesNotRepeatOnboarding(t *testing.T) {
 	t.Parallel()
 
 	api := &fakeMattermostAPI{
-		botID:          "bot-id",
-		config:         testConfig(),
-		userByUsername: &model.User{Id: "author-id", Username: "v.peyter"},
+		botID:       "bot-id",
+		config:      testConfig(),
+		listedUsers: []*model.User{{Id: "author-id", Username: "v.peyter"}},
 		kv: map[string][]byte{
 			onboardingKeyPrefix + "author-id": []byte("sent"),
 		},
 	}
-	p := &Plugin{api: api}
+	p := newTestPlugin(api)
 
 	if err := p.OnActivate(); err != nil {
 		t.Fatalf("OnActivate() error = %v", err)
@@ -71,22 +86,90 @@ func TestOnActivateDoesNotRepeatOnboarding(t *testing.T) {
 	}
 }
 
+func TestOnboardExistingUsersReadsAllPages(t *testing.T) {
+	t.Parallel()
+
+	api := &fakeMattermostAPI{kv: map[string][]byte{}}
+	for range onboardingPageSize + 1 {
+		user := &model.User{Id: model.NewId(), Username: model.NewId()}
+		api.listedUsers = append(api.listedUsers, user)
+		api.kv[onboardingKeyPrefix+user.Id] = []byte("sent")
+	}
+	p := &Plugin{api: api, botID: "bot-id"}
+
+	if err := p.onboardExistingUsers(context.Background()); err != nil {
+		t.Fatalf("onboardExistingUsers() error = %v", err)
+	}
+	if len(api.getUsersOptions) != 2 || api.getUsersOptions[0].Page != 0 || api.getUsersOptions[1].Page != 1 {
+		t.Fatalf("requested pages = %#v, want pages 0 and 1", api.getUsersOptions)
+	}
+	if len(api.createdPosts) != 0 {
+		t.Fatalf("created posts = %d, want 0", len(api.createdPosts))
+	}
+}
+
+func TestReconcileExistingUsersDoesNotRepeatRecentRun(t *testing.T) {
+	t.Parallel()
+
+	api := &fakeMattermostAPI{
+		listedUsers: []*model.User{{Id: "author-id", Username: "v.peyter"}},
+		channel:     &model.Channel{Id: "dm-id"},
+		kv:          map[string][]byte{},
+	}
+	p := &Plugin{api: api, botID: "bot-id"}
+	mutex := &fakeCancellableMutex{}
+
+	if err := p.reconcileExistingUsers(context.Background(), mutex); err != nil {
+		t.Fatalf("first reconcileExistingUsers() error = %v", err)
+	}
+	if err := p.reconcileExistingUsers(context.Background(), mutex); err != nil {
+		t.Fatalf("second reconcileExistingUsers() error = %v", err)
+	}
+	if len(api.createdPosts) != 1 {
+		t.Fatalf("created posts = %d, want 1", len(api.createdPosts))
+	}
+	if mutex.lockCount != 2 || mutex.unlockCount != 2 {
+		t.Fatalf("mutex lock/unlock counts = %d/%d, want 2/2", mutex.lockCount, mutex.unlockCount)
+	}
+}
+
 func TestSendOnboardingReleasesMarkerAfterPostError(t *testing.T) {
 	t.Parallel()
 
 	api := &fakeMattermostAPI{
-		userByUsername: &model.User{Id: "author-id", Username: "v.peyter"},
-		channel:        &model.Channel{Id: "dm-id"},
-		createErr:      model.NewAppError("test", "test", nil, "", http.StatusInternalServerError),
-		kv:             map[string][]byte{},
+		channel:   &model.Channel{Id: "dm-id"},
+		createErr: model.NewAppError("test", "test", nil, "", http.StatusInternalServerError),
+		kv:        map[string][]byte{},
 	}
 	p := &Plugin{api: api, botID: "bot-id"}
 
-	if err := p.sendOnboarding("v.peyter"); err == nil {
+	if err := p.sendOnboarding(&model.User{Id: "author-id", Username: "v.peyter"}); err == nil {
 		t.Fatal("sendOnboarding() error = nil, want an error")
 	}
 	if _, exists := api.kv[onboardingKeyPrefix+"author-id"]; exists {
 		t.Fatal("onboarding marker was not released after post error")
+	}
+}
+
+func TestUserHasBeenCreatedSendsOnboardingOnce(t *testing.T) {
+	t.Parallel()
+
+	api := &fakeMattermostAPI{
+		channel: &model.Channel{Id: "dm-id"},
+		kv:      map[string][]byte{},
+	}
+	p := &Plugin{api: api, botID: "bot-id"}
+	user := &model.User{Id: "new-user-id", Username: "new.user"}
+
+	p.UserHasBeenCreated(nil, user)
+	p.UserHasBeenCreated(nil, user)
+	p.UserHasBeenCreated(nil, &model.User{Id: "new-bot-id", Username: "new.bot", IsBot: true})
+
+	if len(api.createdPosts) != 1 {
+		t.Fatalf("created posts = %d, want 1", len(api.createdPosts))
+	}
+	if string(api.kv[onboardingKeyPrefix+user.Id]) != "sent" {
+		t.Fatal("new user onboarding marker was not saved")
 	}
 }
 
@@ -349,26 +432,58 @@ func testConfig() *model.Config {
 	return config
 }
 
+type noopScheduledJob struct{}
+
+func (noopScheduledJob) Close() error {
+	return nil
+}
+
+func newTestPlugin(api mattermostAPI) *Plugin {
+	p := &Plugin{api: api}
+	p.startOnboarding = func(ctx context.Context) (scheduledJob, error) {
+		if err := p.onboardExistingUsers(ctx); err != nil {
+			return nil, err
+		}
+		return noopScheduledJob{}, nil
+	}
+	return p
+}
+
+type fakeCancellableMutex struct {
+	lockCount   int
+	unlockCount int
+	lockErr     error
+}
+
+func (m *fakeCancellableMutex) LockWithContext(_ context.Context) error {
+	m.lockCount++
+	return m.lockErr
+}
+
+func (m *fakeCancellableMutex) Unlock() {
+	m.unlockCount++
+}
+
 type fakeMattermostAPI struct {
-	botID              string
-	ensureBotErr       error
-	ensuredBot         *model.Bot
-	config             *model.Config
-	post               *model.Post
-	postErr            *model.AppError
-	user               *model.User
-	userErr            *model.AppError
-	users              map[string]*model.User
-	userByUsername     *model.User
-	usernameErr        *model.AppError
-	requestedUsernames []string
-	channel            *model.Channel
-	channelErr         *model.AppError
-	createdPosts       []*model.Post
-	createErr          *model.AppError
-	kv                 map[string][]byte
-	kvGetErr           *model.AppError
-	kvSetErr           *model.AppError
+	botID           string
+	ensureBotErr    error
+	ensuredBot      *model.Bot
+	config          *model.Config
+	post            *model.Post
+	postErr         *model.AppError
+	user            *model.User
+	userErr         *model.AppError
+	users           map[string]*model.User
+	listedUsers     []*model.User
+	getUsersOptions []*model.UserGetOptions
+	getUsersErr     *model.AppError
+	channel         *model.Channel
+	channelErr      *model.AppError
+	createdPosts    []*model.Post
+	createErr       *model.AppError
+	kv              map[string][]byte
+	kvGetErr        *model.AppError
+	kvSetErr        *model.AppError
 }
 
 func (f *fakeMattermostAPI) EnsureBotUser(bot *model.Bot) (string, error) {
@@ -392,9 +507,21 @@ func (f *fakeMattermostAPI) GetUser(userID string) (*model.User, *model.AppError
 	return f.user, f.userErr
 }
 
-func (f *fakeMattermostAPI) GetUserByUsername(username string) (*model.User, *model.AppError) {
-	f.requestedUsernames = append(f.requestedUsernames, username)
-	return f.userByUsername, f.usernameErr
+func (f *fakeMattermostAPI) GetUsers(options *model.UserGetOptions) ([]*model.User, *model.AppError) {
+	optionsCopy := *options
+	f.getUsersOptions = append(f.getUsersOptions, &optionsCopy)
+	if f.getUsersErr != nil {
+		return nil, f.getUsersErr
+	}
+	start := options.Page * options.PerPage
+	if start >= len(f.listedUsers) {
+		return []*model.User{}, nil
+	}
+	end := start + options.PerPage
+	if end > len(f.listedUsers) {
+		end = len(f.listedUsers)
+	}
+	return f.listedUsers[start:end], nil
 }
 
 func (f *fakeMattermostAPI) GetDirectChannel(_, _ string) (*model.Channel, *model.AppError) {

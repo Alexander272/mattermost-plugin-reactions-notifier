@@ -1,6 +1,6 @@
 GO ?= go
 PLUGIN_ID := com.github.sechexx.reactions-notifier
-VERSION ?= 0.3.0
+VERSION ?= 0.4.0
 DIST_DIR := dist
 BUNDLE_DIR := $(DIST_DIR)/$(PLUGIN_ID)
 SERVER_DIST_DIR := $(BUNDLE_DIR)/server/dist
