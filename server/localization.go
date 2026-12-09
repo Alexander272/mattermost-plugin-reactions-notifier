@@ -1,6 +1,9 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 var buildLanguage = "ru"
 
@@ -43,6 +46,26 @@ type messages struct {
 	presenceButtonAlways  string
 	settingsCardText      string
 	commandSettingsSent   string
+	pauseButton           string
+	unpauseButton         string
+	pauseSetFormat        string
+	pauseCleared          string
+	pauseInvalid          string
+	pausedStatusFormat    string
+	filterSignalButton    string
+	filterAllButton       string
+	filterSignalSet       string
+	filterAllSet          string
+	filterSignalState     string
+	filterAllState        string
+	invalidFilterFormat   string
+	mutePostButton        string
+	unmutePostButton      string
+	postMuted             string
+	postUnmuted           string
+	durationMinutes       string
+	durationHours         string
+	durationDays          string
 }
 
 func currentMessages() messages {
@@ -80,8 +103,10 @@ func messagesFor(language string) messages {
 				"`/reactions away` — notify only when you are away/offline\n" +
 				"`/reactions online` — always notify (default)\n" +
 				"`/reactions status` — show current settings\n" +
+				"`/reactions mute 8h` — pause notifications (5m to 168h), `unmute` to resume\n" +
+				"`/reactions filter signal|all` — only important reactions or all reactions\n" +
 				"`/reactions stats` — (system admins) list users with notifications enabled",
-			commandStatusFormat:  "Reaction notifications: **%s**. Presence mode: **%s**.",
+			commandStatusFormat:  "Reaction notifications: **%s**. Presence mode: **%s**. Emoji filter: **%s**.",
 			commandUnknownFormat: "Unknown subcommand: %s. Try `/reactions help`.",
 			commandNoPermission:  "This command requires the Manage System permission.",
 			commandStatsSent:     "The list of users with notifications enabled was sent to your direct messages with the Reactions bot.",
@@ -96,6 +121,26 @@ func messagesFor(language string) messages {
 			presenceButtonAlways: "Notify always",
 			settingsCardText:     "When enabled, I'll send you a direct message when someone reacts to your posts. Use the buttons below or the `/reactions` command to change this anytime.",
 			commandSettingsSent:  "The settings card was sent to your direct conversation with the Reactions bot.",
+			pauseButton:          "Pause for 2 hours",
+			unpauseButton:        "Resume notifications",
+			pauseSetFormat:       "Notifications paused for %s. They will resume automatically.",
+			pauseCleared:         "Notification pause cleared.",
+			pauseInvalid:         "Invalid pause duration. Use a value between 5m and 168h, for example `/reactions mute 8h`.",
+			pausedStatusFormat:   "Status: paused (%s left).",
+			filterSignalButton:   "Important reactions only",
+			filterAllButton:      "All reactions",
+			filterSignalSet:      "Only important reactions will be notified.",
+			filterAllSet:         "All reactions will be notified.",
+			filterSignalState:    "important only",
+			filterAllState:       "all",
+			invalidFilterFormat:  "Invalid filter: %s. Use `/reactions filter all` or `/reactions filter signal`.",
+			mutePostButton:       "Stop following this post",
+			unmutePostButton:     "Follow this post again",
+			postMuted:            "Notifications for this post are disabled for 7 days.",
+			postUnmuted:          "Notifications for this post are enabled again.",
+			durationMinutes:      "%d min",
+			durationHours:        "%d h",
+			durationDays:         "%d d",
 		}
 	}
 
@@ -128,8 +173,10 @@ func messagesFor(language string) messages {
 			"`/reactions away` — уведомлять только когда вас нет онлайн\n" +
 			"`/reactions online` — уведомлять всегда (по умолчанию)\n" +
 			"`/reactions status` — показать текущие настройки\n" +
+			"`/reactions mute 8h` — пауза уведомлений (от 5m до 168h), `unmute` — возобновить\n" +
+			"`/reactions filter signal|all` — только важные реакции или все реакции\n" +
 			"`/reactions stats` — (системным администраторам) список пользователей с включёнными уведомлениями",
-		commandStatusFormat:  "Уведомления о реакциях: **%s**. Режим присутствия: **%s**.",
+		commandStatusFormat:  "Уведомления о реакциях: **%s**. Режим присутствия: **%s**. Фильтр реакций: **%s**.",
 		commandUnknownFormat: "Неизвестная подкоманда: %s. Попробуйте `/reactions help`.",
 		commandNoPermission:  "Для этой команды нужно право Manage System.",
 		commandStatsSent:     "Список пользователей с включёнными уведомлениями отправлен вам в личные сообщения с ботом Reactions.",
@@ -144,6 +191,26 @@ func messagesFor(language string) messages {
 		presenceButtonAlways: "Уведомлять всегда",
 		settingsCardText:     "Когда уведомления включены, я буду писать вам в личные сообщения, когда кто-то отреагирует на ваши сообщения. Кнопки ниже или команда `/reactions` позволяют изменить это в любой момент.",
 		commandSettingsSent:  "Карточка настроек отправлена вам в личные сообщения с ботом Reactions.",
+		pauseButton:          "Пауза на 2 часа",
+		unpauseButton:        "Возобновить уведомления",
+		pauseSetFormat:       "Уведомления поставлены на паузу на %s. Они возобновятся автоматически.",
+		pauseCleared:         "Пауза уведомлений снята.",
+		pauseInvalid:         "Некорректная длительность паузы. Укажите значение от 5m до 168h, например `/reactions mute 8h`.",
+		pausedStatusFormat:   "Статус: пауза (осталось %s).",
+		filterSignalButton:   "Только важные реакции",
+		filterAllButton:      "Все реакции",
+		filterSignalSet:      "Будут приходить уведомления только о важных реакциях.",
+		filterAllSet:         "Будут приходить уведомления обо всех реакциях.",
+		filterSignalState:    "только важные",
+		filterAllState:       "все",
+		invalidFilterFormat:  "Некорректный фильтр: %s. Используйте `/reactions filter all` или `/reactions filter signal`.",
+		mutePostButton:       "Не следить за этим постом",
+		unmutePostButton:     "Снова следить за этим постом",
+		postMuted:            "Уведомления для этого поста отключены на 7 дней.",
+		postUnmuted:          "Уведомления для этого поста снова включены.",
+		durationMinutes:      "%d мин",
+		durationHours:        "%d ч",
+		durationDays:         "%d дн.",
 	}
 }
 
@@ -178,4 +245,26 @@ func (m messages) userVerb(count int) string {
 		return m.singularUserVerb
 	}
 	return m.pluralUserVerb
+}
+
+// formatDuration renders a remaining pause duration relative and
+// timezone-independent (for example "1 h 45 min"), instead of an
+// absolute server-local clock time.
+func (m messages) formatDuration(d time.Duration) string {
+	minutes := int(d.Round(time.Minute) / time.Minute)
+	if minutes <= 0 {
+		return fmt.Sprintf(m.durationMinutes, 0)
+	}
+	if minutes%1440 == 0 {
+		return fmt.Sprintf(m.durationDays, minutes/1440)
+	}
+	hours := minutes / 60
+	mins := minutes % 60
+	if hours == 0 {
+		return fmt.Sprintf(m.durationMinutes, mins)
+	}
+	if mins == 0 {
+		return fmt.Sprintf(m.durationHours, hours)
+	}
+	return fmt.Sprintf(m.durationHours, hours) + " " + fmt.Sprintf(m.durationMinutes, mins)
 }

@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +24,14 @@ const (
 	presenceKeyPrefix                = "presence_mode_"
 	presenceModeAlways               = "always"
 	presenceModeAway                 = "away"
+	mutedUntilKeyPrefix              = "muted_until_"
+	emojiFilterKeyPrefix             = "emoji_filter_"
+	emojiFilterAll                   = "all"
+	emojiFilterSignal                = "signal"
+	mutedPostKeyPrefix               = "mp_"
+	mutedPostTTLSeconds              = 7 * 24 * 3600
+	minMuteDuration                  = 5 * time.Minute
+	maxMuteDuration                  = 7 * 24 * time.Hour
 	onboardingKeyPrefix              = "onboarding_v1_"
 	onboardingLastRunKey             = "onboarding_last_run"
 	onboardingPageSize               = 100
@@ -135,6 +145,15 @@ func (p *Plugin) handleNotificationSettings(w http.ResponseWriter, r *http.Reque
 		}
 		action = s
 	}
+	sourcePostID := ""
+	if v, present := request.Context["post_id"]; present {
+		id, ok := v.(string)
+		if !ok || id == "" || len(id) > 64 {
+			http.Error(w, "invalid post_id", http.StatusBadRequest)
+			return
+		}
+		sourcePostID = id
+	}
 	updateControl := true
 	if value, exists := request.Context["update_control"]; exists {
 		var valid bool
@@ -179,7 +198,7 @@ func (p *Plugin) handleNotificationSettings(w http.ResponseWriter, r *http.Reque
 		if updateControl {
 			response.Update = p.buildSettingsPost(userID)
 		} else {
-			response.Update = p.updatedReactionNotification(controlPost, enabled)
+			response.Update = p.updatedReactionNotification(controlPost, userID, enabled, sourcePostID)
 		}
 	case "presence_mode":
 		mode, ok := request.Context["mode"].(string)
@@ -199,6 +218,71 @@ func (p *Plugin) handleNotificationSettings(w http.ResponseWriter, r *http.Reque
 		if updateControl {
 			response.Update = p.buildSettingsPost(userID)
 		}
+	case "pause":
+		if clear, _ := request.Context["clear"].(bool); clear {
+			if err := p.clearMutedUntil(userID); err != nil {
+				http.Error(w, "failed to clear pause", http.StatusInternalServerError)
+				return
+			}
+			response.EphemeralText = messages.pauseCleared
+		} else {
+			durationText, ok := request.Context["duration"].(string)
+			duration, err := time.ParseDuration(durationText)
+			if !ok || err != nil || !validMuteDuration(duration) {
+				http.Error(w, "invalid duration", http.StatusBadRequest)
+				return
+			}
+			if err := p.setMutedUntil(userID, time.Now().Add(duration)); err != nil {
+				http.Error(w, "failed to save pause", http.StatusInternalServerError)
+				return
+			}
+			response.EphemeralText = fmt.Sprintf(messages.pauseSetFormat, messages.formatDuration(duration))
+		}
+		if updateControl {
+			response.Update = p.buildSettingsPost(userID)
+		}
+	case "emoji_filter":
+		mode, ok := request.Context["mode"].(string)
+		if !ok || (mode != emojiFilterAll && mode != emojiFilterSignal) {
+			http.Error(w, "invalid mode", http.StatusBadRequest)
+			return
+		}
+		if err := p.setEmojiFilter(userID, mode); err != nil {
+			http.Error(w, "failed to save emoji filter", http.StatusInternalServerError)
+			return
+		}
+		if mode == emojiFilterSignal {
+			response.EphemeralText = messages.filterSignalSet
+		} else {
+			response.EphemeralText = messages.filterAllSet
+		}
+		if updateControl {
+			response.Update = p.buildSettingsPost(userID)
+		}
+	case "mute_post":
+		if sourcePostID == "" {
+			http.Error(w, "invalid post_id", http.StatusBadRequest)
+			return
+		}
+		if err := p.setPostMuted(userID, sourcePostID); err != nil {
+			http.Error(w, "failed to mute post", http.StatusInternalServerError)
+			return
+		}
+		response.EphemeralText = messages.postMuted
+		currentlyEnabled, _ := p.notificationsEnabled(userID)
+		response.Update = p.updatedReactionNotification(controlPost, userID, currentlyEnabled, sourcePostID)
+	case "unmute_post":
+		if sourcePostID == "" {
+			http.Error(w, "invalid post_id", http.StatusBadRequest)
+			return
+		}
+		if err := p.clearPostMuted(userID, sourcePostID); err != nil {
+			http.Error(w, "failed to unmute post", http.StatusInternalServerError)
+			return
+		}
+		response.EphemeralText = messages.postUnmuted
+		currentlyEnabled, _ := p.notificationsEnabled(userID)
+		response.Update = p.updatedReactionNotification(controlPost, userID, currentlyEnabled, sourcePostID)
 	default:
 		http.Error(w, "unknown action", http.StatusBadRequest)
 		return
@@ -270,6 +354,141 @@ func (p *Plugin) presenceAllows(userID string) (bool, error) {
 		return false, nil
 	}
 	return true, nil
+}
+
+// hashedKVKey derives a short, fixed-length KV key from arbitrary parts.
+// Mattermost IDs plus emoji names easily exceed conservative KV key
+// length limits (50 runes on some versions), so composite keys are
+// stored as prefix + truncated SHA-256 hex (32 chars).
+func hashedKVKey(prefix, parts string) string {
+	sum := sha256.Sum256([]byte(parts))
+	return prefix + hex.EncodeToString(sum[:])[:32]
+}
+
+func validMuteDuration(d time.Duration) bool {
+	return d >= minMuteDuration && d <= maxMuteDuration
+}
+
+func (p *Plugin) mutedUntil(userID string) (time.Time, error) {
+	value, appErr := p.api.KVGet(mutedUntilKeyPrefix + userID)
+	if appErr != nil {
+		return time.Time{}, fmt.Errorf("get mute until: %w", appErr)
+	}
+	millis, err := strconv.ParseInt(string(value), 10, 64)
+	if err != nil || millis <= 0 {
+		return time.Time{}, nil
+	}
+	return time.UnixMilli(millis), nil
+}
+
+func (p *Plugin) setMutedUntil(userID string, until time.Time) error {
+	if appErr := p.api.KVSet(mutedUntilKeyPrefix+userID, []byte(strconv.FormatInt(until.UnixMilli(), 10))); appErr != nil {
+		return fmt.Errorf("save mute until: %w", appErr)
+	}
+	return nil
+}
+
+func (p *Plugin) clearMutedUntil(userID string) error {
+	return p.setMutedUntil(userID, time.Time{})
+}
+
+// pauseAllows reports whether notifications may be sent given a temporary
+// user pause ("quiet hours"). A lookup failure fails open, like presence.
+func (p *Plugin) pauseAllows(userID string) (bool, error) {
+	until, err := p.mutedUntil(userID)
+	if err != nil {
+		return true, err
+	}
+	if until.IsZero() {
+		return true, nil
+	}
+	return !time.Now().Before(until), nil
+}
+
+func (p *Plugin) emojiFilterMode(userID string) (string, error) {
+	value, appErr := p.api.KVGet(emojiFilterKeyPrefix + userID)
+	if appErr != nil {
+		return emojiFilterAll, fmt.Errorf("get emoji filter: %w", appErr)
+	}
+	if string(value) == emojiFilterSignal {
+		return emojiFilterSignal, nil
+	}
+	return emojiFilterAll, nil
+}
+
+func (p *Plugin) setEmojiFilter(userID, mode string) error {
+	if mode != emojiFilterSignal {
+		mode = emojiFilterAll
+	}
+	if appErr := p.api.KVSet(emojiFilterKeyPrefix+userID, []byte(mode)); appErr != nil {
+		return fmt.Errorf("save emoji filter: %w", appErr)
+	}
+	return nil
+}
+
+func (p *Plugin) signalEmojiSet() map[string]bool {
+	list := p.getPluginSettings().SignalEmojis
+	if strings.TrimSpace(list) == "" {
+		list = defaultSignalEmojis
+	}
+	set := make(map[string]bool)
+	for _, name := range strings.Split(list, ",") {
+		if name = strings.ToLower(strings.TrimSpace(name)); name != "" {
+			set[name] = true
+		}
+	}
+	return set
+}
+
+// emojiAllowed applies the user's emoji filter. In "all" mode every
+// reaction passes; in "signal" mode only administrator-listed signal
+// emoji pass.
+func (p *Plugin) emojiAllowed(userID, emojiName string) (bool, error) {
+	mode, err := p.emojiFilterMode(userID)
+	if err != nil || mode != emojiFilterSignal {
+		return true, err
+	}
+	return p.signalEmojiSet()[strings.ToLower(emojiName)], nil
+}
+
+func mutedPostKey(userID, postID string) string {
+	return hashedKVKey(mutedPostKeyPrefix, userID+"\x00"+postID)
+}
+
+func (p *Plugin) isPostMuted(userID, postID string) (bool, error) {
+	if postID == "" {
+		return false, nil
+	}
+	value, appErr := p.api.KVGet(mutedPostKey(userID, postID))
+	if appErr != nil {
+		return false, fmt.Errorf("get muted post: %w", appErr)
+	}
+	return len(value) > 0, nil
+}
+
+func (p *Plugin) setPostMuted(userID, postID string) error {
+	_, appErr := p.api.KVSetWithOptions(mutedPostKey(userID, postID), []byte("1"), model.PluginKVSetOptions{
+		ExpireInSeconds: mutedPostTTLSeconds,
+	})
+	if appErr != nil {
+		return fmt.Errorf("save muted post: %w", appErr)
+	}
+	return nil
+}
+
+func (p *Plugin) clearPostMuted(userID, postID string) error {
+	key := mutedPostKey(userID, postID)
+	value, appErr := p.api.KVGet(key)
+	if appErr != nil {
+		return fmt.Errorf("get muted post: %w", appErr)
+	}
+	if len(value) == 0 {
+		return nil
+	}
+	if _, appErr := p.api.KVCompareAndDelete(key, value); appErr != nil {
+		return fmt.Errorf("clear muted post: %w", appErr)
+	}
+	return nil
 }
 
 // sendEnabledUsersReport posts the enabled-users list to channelID,
@@ -462,7 +681,7 @@ func (p *Plugin) sendOnboarding(user *model.User) error {
 	return nil
 }
 
-func (p *Plugin) notificationAction(enabled, updateControl bool) *model.PostAction {
+func (p *Plugin) notificationAction(enabled, updateControl bool, postID string) *model.PostAction {
 	messages := currentMessages()
 	buttonName := messages.disableButton
 	buttonStyle := "danger"
@@ -470,17 +689,53 @@ func (p *Plugin) notificationAction(enabled, updateControl bool) *model.PostActi
 		buttonName = messages.enableButton
 		buttonStyle = "primary"
 	}
+	context := map[string]any{
+		"action":         "enabled",
+		"enabled":        enabled,
+		"update_control": updateControl,
+	}
+	if postID != "" {
+		context["post_id"] = postID
+	}
 	return &model.PostAction{
 		Id:    "notificationsToggle",
 		Type:  model.PostActionTypeButton,
 		Name:  buttonName,
 		Style: buttonStyle,
 		Integration: &model.PostActionIntegration{
+			URL:     "/plugins/" + pluginID + notificationSettingsPath,
+			Context: context,
+		},
+	}
+}
+
+func (p *Plugin) mutePostAction(postID string) *model.PostAction {
+	return &model.PostAction{
+		Id:    "mutePost",
+		Type:  model.PostActionTypeButton,
+		Name:  currentMessages().mutePostButton,
+		Style: "secondary",
+		Integration: &model.PostActionIntegration{
 			URL: "/plugins/" + pluginID + notificationSettingsPath,
 			Context: map[string]any{
-				"action":         "enabled",
-				"enabled":        enabled,
-				"update_control": updateControl,
+				"action":  "mute_post",
+				"post_id": postID,
+			},
+		},
+	}
+}
+
+func (p *Plugin) unmutePostAction(postID string) *model.PostAction {
+	return &model.PostAction{
+		Id:    "unmutePost",
+		Type:  model.PostActionTypeButton,
+		Name:  currentMessages().unmutePostButton,
+		Style: "primary",
+		Integration: &model.PostActionIntegration{
+			URL: "/plugins/" + pluginID + notificationSettingsPath,
+			Context: map[string]any{
+				"action":  "unmute_post",
+				"post_id": postID,
 			},
 		},
 	}
@@ -490,7 +745,7 @@ func (p *Plugin) notificationAction(enabled, updateControl bool) *model.PostActi
 //
 //   - toggle notifications on/off,
 //   - toggle presence mode between "always" and "away only".
-func (p *Plugin) settingsActions(enabled bool, presence string) []*model.PostAction {
+func (p *Plugin) settingsActions(enabled bool, presence string, paused bool, filterMode string) []*model.PostAction {
 	messages := currentMessages()
 
 	// enabled is the current state; the button offers the opposite action.
@@ -499,6 +754,24 @@ func (p *Plugin) settingsActions(enabled bool, presence string) []*model.PostAct
 	if !enabled {
 		enabledButtonName = messages.enableButton
 		enabledButtonStyle = "primary"
+	}
+
+	pauseName, pauseStyle, pauseContext := messages.pauseButton, "secondary", map[string]any{
+		"action":         "pause",
+		"duration":       "2h",
+		"update_control": true,
+	}
+	if paused {
+		pauseName, pauseStyle = messages.unpauseButton, "primary"
+		pauseContext = map[string]any{
+			"action":         "pause",
+			"clear":          true,
+			"update_control": true,
+		}
+	}
+	filterName, filterStyle, filterNext := messages.filterSignalButton, "secondary", emojiFilterSignal
+	if filterMode == emojiFilterSignal {
+		filterName, filterStyle, filterNext = messages.filterAllButton, "primary", emojiFilterAll
 	}
 
 	mode := presenceButtonName(messages, presence)
@@ -532,6 +805,30 @@ func (p *Plugin) settingsActions(enabled bool, presence string) []*model.PostAct
 				},
 			},
 		},
+		{
+			Id:    "pauseToggle",
+			Type:  model.PostActionTypeButton,
+			Name:  pauseName,
+			Style: pauseStyle,
+			Integration: &model.PostActionIntegration{
+				URL:     "/plugins/" + pluginID + notificationSettingsPath,
+				Context: pauseContext,
+			},
+		},
+		{
+			Id:    "emojiFilterToggle",
+			Type:  model.PostActionTypeButton,
+			Name:  filterName,
+			Style: filterStyle,
+			Integration: &model.PostActionIntegration{
+				URL: "/plugins/" + pluginID + notificationSettingsPath,
+				Context: map[string]any{
+					"action":         "emoji_filter",
+					"mode":           filterNext,
+					"update_control": true,
+				},
+			},
+		},
 	}
 }
 
@@ -549,14 +846,23 @@ func presenceButtonName(messages messages, presence string) presenceButtonMode {
 }
 
 // buildSettingsPost creates (and returns) the full interactive settings card
-// for a user: current notification state, presence mode, and buttons to
-// change both at once.
+// for a user: current notification state, presence mode, pause and emoji
+// filter, with buttons to change all of them.
 func (p *Plugin) buildSettingsPost(userID string) *model.Post {
 	messages := currentMessages()
 	enabled, _ := p.notificationsEnabled(userID)
 	presence, _ := p.presenceMode(userID)
+	filterMode, _ := p.emojiFilterMode(userID)
+	until, _ := p.mutedUntil(userID)
+	paused := !until.IsZero() && time.Now().Before(until)
 
 	message := messages.settingsCardText
+	if paused {
+		message += "\n\n" + fmt.Sprintf(messages.pausedStatusFormat, messages.formatDuration(time.Until(until)))
+	}
+	if filterMode == emojiFilterSignal {
+		message += "\n\n" + messages.filterSignalSet
+	}
 
 	post := &model.Post{
 		ChannelId: "",
@@ -566,18 +872,39 @@ func (p *Plugin) buildSettingsPost(userID string) *model.Post {
 	model.ParseMessageAttachment(post, []*model.MessageAttachment{{
 		Fallback: message,
 		Text:     message,
-		Actions:  p.settingsActions(enabled, presence),
+		Actions:  p.settingsActions(enabled, presence, paused, filterMode),
 	}})
 	return post
 }
 
-func (p *Plugin) updatedReactionNotification(post *model.Post, enabled bool) *model.Post {
+// reactionNotificationActions rebuilds the buttons of a reaction
+// notification: the enable/disable toggle plus a mute/unmute-post button
+// (the latter only when the source post is known).
+func (p *Plugin) reactionNotificationActions(currentEnabled bool, sourcePostID string, muted bool) []*model.PostAction {
+	actions := []*model.PostAction{p.notificationAction(!currentEnabled, false, sourcePostID)}
+	if sourcePostID == "" {
+		return actions
+	}
+	if muted {
+		actions = append(actions, p.unmutePostAction(sourcePostID))
+	} else {
+		actions = append(actions, p.mutePostAction(sourcePostID))
+	}
+	return actions
+}
+
+func (p *Plugin) updatedReactionNotification(post *model.Post, userID string, enabled bool, sourcePostID string) *model.Post {
+	muted := false
+	if sourcePostID != "" {
+		muted, _ = p.isPostMuted(userID, sourcePostID)
+	}
+	actions := p.reactionNotificationActions(enabled, sourcePostID, muted)
 	update := post.Clone()
 	attachments := post.Attachments()
 	updatedAttachments := make([]*model.MessageAttachment, 0, len(attachments))
 	for _, attachment := range attachments {
 		attachmentCopy := *attachment
-		attachmentCopy.Actions = []*model.PostAction{p.notificationAction(!enabled, false)}
+		attachmentCopy.Actions = actions
 		updatedAttachments = append(updatedAttachments, &attachmentCopy)
 	}
 	model.ParseMessageAttachment(update, updatedAttachments)

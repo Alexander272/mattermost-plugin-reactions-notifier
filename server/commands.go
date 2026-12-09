@@ -46,6 +46,10 @@ func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*mo
 		if err != nil {
 			return ephemeralCommandResponse(messages.commandUnavailable), nil
 		}
+		filterMode, err := p.emojiFilterMode(args.UserId)
+		if err != nil {
+			return ephemeralCommandResponse(messages.commandUnavailable), nil
+		}
 		state := messages.stateDisabled
 		if enabled {
 			state = messages.stateEnabled
@@ -54,7 +58,15 @@ func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*mo
 		if mode == presenceModeAway {
 			presence = messages.presenceAwayOnly
 		}
-		return ephemeralCommandResponse(fmt.Sprintf(messages.commandStatusFormat, state, presence) + "\n\n" + messages.commandHelp), nil
+		filterState := messages.filterAllState
+		if filterMode == emojiFilterSignal {
+			filterState = messages.filterSignalState
+		}
+		text := fmt.Sprintf(messages.commandStatusFormat, state, presence, filterState)
+		if until, err := p.mutedUntil(args.UserId); err == nil && !until.IsZero() && time.Now().Before(until) {
+			text += "\n\n" + fmt.Sprintf(messages.pausedStatusFormat, messages.formatDuration(time.Until(until)))
+		}
+		return ephemeralCommandResponse(text + "\n\n" + messages.commandHelp), nil
 	case "on", "enable":
 		if err := p.setNotificationsEnabled(args.UserId, true); err != nil {
 			return ephemeralCommandResponse(messages.commandUnavailable), nil
@@ -75,6 +87,53 @@ func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*mo
 			return ephemeralCommandResponse(messages.commandUnavailable), nil
 		}
 		return ephemeralCommandResponse(messages.presenceAwaySet), nil
+	case "mute":
+		durationText := "2h"
+		if len(parts) > 2 {
+			durationText = strings.ToLower(parts[2])
+		}
+		duration, err := time.ParseDuration(durationText)
+		if err != nil || !validMuteDuration(duration) {
+			return ephemeralCommandResponse(messages.pauseInvalid), nil
+		}
+		if err := p.setMutedUntil(args.UserId, time.Now().Add(duration)); err != nil {
+			return ephemeralCommandResponse(messages.commandUnavailable), nil
+		}
+		return ephemeralCommandResponse(fmt.Sprintf(messages.pauseSetFormat, messages.formatDuration(duration))), nil
+	case "unmute":
+		if err := p.clearMutedUntil(args.UserId); err != nil {
+			return ephemeralCommandResponse(messages.commandUnavailable), nil
+		}
+		return ephemeralCommandResponse(messages.pauseCleared), nil
+	case "filter":
+		mode := ""
+		if len(parts) > 2 {
+			mode = strings.ToLower(parts[2])
+		}
+		switch mode {
+		case emojiFilterAll:
+			mode = emojiFilterAll
+		case emojiFilterSignal, "important":
+			mode = emojiFilterSignal
+		case "":
+			current, err := p.emojiFilterMode(args.UserId)
+			if err != nil {
+				return ephemeralCommandResponse(messages.commandUnavailable), nil
+			}
+			mode = emojiFilterAll
+			if current != emojiFilterSignal {
+				mode = emojiFilterSignal
+			}
+		default:
+			return ephemeralCommandResponse(fmt.Sprintf(messages.invalidFilterFormat, parts[2])), nil
+		}
+		if err := p.setEmojiFilter(args.UserId, mode); err != nil {
+			return ephemeralCommandResponse(messages.commandUnavailable), nil
+		}
+		if mode == emojiFilterSignal {
+			return ephemeralCommandResponse(messages.filterSignalSet), nil
+		}
+		return ephemeralCommandResponse(messages.filterAllSet), nil
 	case "help", "-h", "--help":
 		return ephemeralCommandResponse(messages.commandHelp), nil
 	case "stats":

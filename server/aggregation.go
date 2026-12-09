@@ -327,6 +327,12 @@ type sentClaim struct {
 	lease []byte
 }
 
+// sentReactionKey is a short hashed dedup key: post/user IDs plus an
+// emoji name easily exceed conservative KV key length limits.
+func sentReactionKey(postID, userID, emojiName string) string {
+	return hashedKVKey(sentReactionKeyPrefix, postID+"\x00"+userID+"\x00"+emojiName)
+}
+
 func (p *Plugin) claimUnsentReactions(batch reactionBatchSnapshot) ([]pendingReaction, []sentClaim, error) {
 	filtered := make([]pendingReaction, 0, len(batch.reactions))
 	var claims []sentClaim
@@ -336,7 +342,7 @@ func (p *Plugin) claimUnsentReactions(batch reactionBatchSnapshot) ([]pendingRea
 		}
 	}
 	for _, reaction := range batch.reactions {
-		key := sentReactionKeyPrefix + batch.postID + "_" + reaction.userID + "_" + reaction.emojiName
+		key := sentReactionKey(batch.postID, reaction.userID, reaction.emojiName)
 		lease := []byte("sending_" + model.NewId())
 		claimed, appErr := p.api.KVSetWithOptions(key, lease, model.PluginKVSetOptions{
 			Atomic:          true,
@@ -420,11 +426,19 @@ func (a *reactionAggregator) sendInflight(batchID uint64) {
 		if err != nil && a.plugin.API != nil {
 			a.plugin.API.LogError("Failed to check author presence", "post_id", snapshot.postID, "error", err.Error())
 		}
+		pausedAllowed, err := a.plugin.pauseAllows(snapshot.authorID)
+		if err != nil && a.plugin.API != nil {
+			a.plugin.API.LogError("Failed to check notification pause", "post_id", snapshot.postID, "error", err.Error())
+		}
+		postMuted, err := a.plugin.isPostMuted(snapshot.authorID, snapshot.postID)
+		if err != nil && a.plugin.API != nil {
+			a.plugin.API.LogError("Failed to check muted post", "post_id", snapshot.postID, "error", err.Error())
+		}
 		if !a.finishInflight(batchID, generation) {
 			a.plugin.releaseSentClaims(claims)
 			continue
 		}
-		if !enabled || !presenceAllowed || notification == nil {
+		if !enabled || !presenceAllowed || !pausedAllowed || postMuted || notification == nil {
 			a.plugin.releaseSentClaims(claims)
 			return
 		}
@@ -589,7 +603,7 @@ func (p *Plugin) reactionNotificationPost(sourcePost *model.Post, message, perma
 		Text:       previewText,
 		Footer:     footer,
 		Timestamp:  sourcePost.CreateAt / 1000,
-		Actions:    []*model.PostAction{p.notificationAction(false, false)},
+		Actions:    p.reactionNotificationActions(true, sourcePost.Id, false),
 	}})
 	return notificationPost, nil
 }

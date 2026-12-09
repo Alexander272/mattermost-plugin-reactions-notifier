@@ -98,7 +98,7 @@ func (p *Plugin) OnActivate() error {
 		Trigger:          slashCommand,
 		AutoComplete:     true,
 		AutoCompleteDesc: currentMessages().commandDescription,
-		AutoCompleteHint: "[on|off|away|online|status|help|stats]",
+		AutoCompleteHint: "[on|off|away|online|mute|unmute|filter|status|help|stats]",
 	}); err != nil {
 		return fmt.Errorf("register /%s command: %w", slashCommand, err)
 	}
@@ -253,6 +253,20 @@ func (p *Plugin) notifyReaction(reaction *model.Reaction) error {
 		return err
 	}
 	if !enabled {
+		return nil
+	}
+	muted, err := p.isPostMuted(sourcePost.UserId, sourcePost.Id)
+	if err != nil {
+		return err
+	}
+	if muted {
+		return nil
+	}
+	allowed, err := p.emojiAllowed(sourcePost.UserId, reaction.EmojiName)
+	if err != nil {
+		return err
+	}
+	if !allowed {
 		return nil
 	}
 	confirmed = p.reactions.Confirm(reservation, sourcePost.UserId)

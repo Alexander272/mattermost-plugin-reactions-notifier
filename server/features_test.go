@@ -101,8 +101,16 @@ func TestSettingsCardButtonsReflectCurrentState(t *testing.T) {
 
 	post := p.buildSettingsPost("author-id")
 	attachments := post.Attachments()
-	if len(attachments) != 1 || len(attachments[0].Actions) != 2 {
-		t.Fatalf("settings card attachments = %#v, want one attachment with two actions", attachments)
+	if len(attachments) != 1 || len(attachments[0].Actions) != 4 {
+		t.Fatalf("settings card attachments = %#v, want one attachment with four actions", attachments)
+	}
+	pause := attachments[0].Actions[2]
+	if pause.Name != currentMessages().pauseButton || pause.Integration.Context["duration"] != "2h" {
+		t.Fatalf("unpaused pause button = %#v, want 2h pause button", pause)
+	}
+	filterToggle := attachments[0].Actions[3]
+	if filterToggle.Name != currentMessages().filterSignalButton || filterToggle.Integration.Context["mode"] != emojiFilterSignal {
+		t.Fatalf("all-reactions filter button = %#v, want signal filter button", filterToggle)
 	}
 	toggle, presence := attachments[0].Actions[0], attachments[0].Actions[1]
 	if toggle.Name != currentMessages().disableButton || toggle.Integration.Context["enabled"] != false {
@@ -337,8 +345,8 @@ func TestUserOpeningBotDMGetsSettingsCardEvenWithoutOnboarding(t *testing.T) {
 		t.Fatalf("settings card channel = %q, want dm-id", card.ChannelId)
 	}
 	attachments := card.Attachments()
-	if len(attachments) != 1 || len(attachments[0].Actions) != 2 {
-		t.Fatalf("settings card attachments = %#v, want one attachment with two actions", attachments)
+	if len(attachments) != 1 || len(attachments[0].Actions) != 4 {
+		t.Fatalf("settings card attachments = %#v, want one attachment with four actions", attachments)
 	}
 
 	// A second message inside the cooldown does not spam another card.
@@ -365,7 +373,7 @@ func TestSentClaimReleasedWhenCreatePostFails(t *testing.T) {
 	// The send is attempted (and fails), so the dedup claim must be
 	// released rather than hiding the reaction for the whole TTL.
 	_ = waitForPost(t, api.postCreated)
-	sentKey := sentReactionKeyPrefix + testPostID + "_reactor-id_fire"
+	sentKey := sentReactionKey(testPostID, "reactor-id", "fire")
 	released := false
 	for range 50 {
 		if value, appErr := api.KVGet(sentKey); appErr == nil && len(value) == 0 {
@@ -425,5 +433,231 @@ func TestOnboardingSkipsBotsDeletedAndRemoteUsers(t *testing.T) {
 	// second line of defence for anything the listing still returns.
 	if len(api.getUsersOptions) == 0 || !api.getUsersOptions[0].Active {
 		t.Fatalf("unexpected user list options: %#v", api.getUsersOptions)
+	}
+}
+
+func TestHashedKVKeysStayWithinLengthLimit(t *testing.T) {
+	t.Parallel()
+
+	userID := "83p9qdr4r3bn9e95c75bh58fke" // 26-char Mattermost ID shape
+	keys := []string{
+		mutedPostKey(userID, userID),
+		sentReactionKey(userID, userID, "white_check_mark"),
+	}
+	for _, key := range keys {
+		if n := len([]rune(key)); n > 50 {
+			t.Fatalf("key %q has %d runes, want <= 50", key, n)
+		}
+	}
+	if mutedPostKey(userID, "other-post") == mutedPostKey(userID, userID) {
+		t.Fatal("muted post keys collide for different posts")
+	}
+	if sentReactionKey(userID, userID, "fire") == sentReactionKey(userID, userID, "heart") {
+		t.Fatal("sent keys collide for different emoji")
+	}
+}
+
+func TestExecuteCommandMuteAndUnmute(t *testing.T) {
+	t.Parallel()
+
+	api := &fakeMattermostAPI{kv: map[string][]byte{}}
+	p := &Plugin{api: api, botID: "bot-id"}
+
+	resp := executeReactionCommand(t, p, "/reactions mute 1s")
+	if resp.Text != currentMessages().pauseInvalid {
+		t.Fatalf("too-short mute response = %q, want pauseInvalid", resp.Text)
+	}
+	resp = executeReactionCommand(t, p, "/reactions mute bogus")
+	if resp.Text != currentMessages().pauseInvalid {
+		t.Fatalf("bogus mute response = %q, want pauseInvalid", resp.Text)
+	}
+
+	resp = executeReactionCommand(t, p, "/reactions mute 8h")
+	if !strings.Contains(resp.Text, "8") {
+		t.Fatalf("mute response = %q, want duration mention", resp.Text)
+	}
+	until, err := p.mutedUntil("author-id")
+	if err != nil {
+		t.Fatalf("mutedUntil() error = %v", err)
+	}
+	if time.Until(until) < 7*time.Hour {
+		t.Fatalf("mutedUntil is %v from now, want ~8h", time.Until(until))
+	}
+
+	// Relative remaining-time status line, no absolute clock time.
+	status := executeReactionCommand(t, p, "/reactions status")
+	if !strings.Contains(status.Text, "8") {
+		t.Fatalf("status while paused = %q, want remaining duration", status.Text)
+	}
+
+	resp = executeReactionCommand(t, p, "/reactions unmute")
+	if resp.Text != currentMessages().pauseCleared {
+		t.Fatalf("unmute response = %q, want pauseCleared", resp.Text)
+	}
+	until, _ = p.mutedUntil("author-id")
+	if !until.IsZero() {
+		t.Fatalf("mutedUntil after unmute = %v, want zero", until)
+	}
+}
+
+func TestPauseSuppressesNotificationUntilCleared(t *testing.T) {
+	t.Parallel()
+
+	api := reactionTestAPI()
+	p := &Plugin{api: api, botID: "bot-id", siteURL: testSiteURL}
+	p.reactions = newReactionAggregator(p, 5*time.Millisecond, time.Second)
+	defer p.reactions.Close()
+
+	if err := p.setMutedUntil("author-id", time.Now().Add(2*time.Hour)); err != nil {
+		t.Fatalf("setMutedUntil() error = %v", err)
+	}
+	reaction := &model.Reaction{PostId: testPostID, UserId: "reactor-id", EmojiName: "fire"}
+	if err := p.notifyReaction(reaction); err != nil {
+		t.Fatalf("notifyReaction() error = %v", err)
+	}
+	select {
+	case post := <-api.postCreated:
+		t.Fatalf("notification sent while paused: %#v", post)
+	case <-time.After(80 * time.Millisecond):
+	}
+
+	if err := p.clearMutedUntil("author-id"); err != nil {
+		t.Fatalf("clearMutedUntil() error = %v", err)
+	}
+	if err := p.notifyReaction(reaction); err != nil {
+		t.Fatalf("second notifyReaction() error = %v", err)
+	}
+	post := waitForPost(t, api.postCreated)
+	if !strings.Contains(post.Message, "fire") {
+		t.Fatalf("notification after unpause = %q, want mention of fire", post.Message)
+	}
+}
+
+func doPostAction(t *testing.T, p *Plugin, context map[string]any) (int, *model.PostActionIntegrationResponse) {
+	t.Helper()
+	body, err := json.Marshal(&model.PostActionIntegrationRequest{
+		UserId: "author-id", PostId: "control-id", ChannelId: "dm-id", Context: context,
+	})
+	if err != nil {
+		t.Fatalf("marshal request: %v", err)
+	}
+	r := httptest.NewRequest(http.MethodPost, notificationSettingsPath, bytes.NewReader(body))
+	r.Header.Set("Mattermost-User-Id", "author-id")
+	w := httptest.NewRecorder()
+	p.ServeHTTP(nil, w, r)
+	if w.Code != http.StatusOK {
+		return w.Code, nil
+	}
+	var response model.PostActionIntegrationResponse
+	if err := json.NewDecoder(w.Body).Decode(&response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	return w.Code, &response
+}
+
+func TestMutePostButtonTogglesPostNotifications(t *testing.T) {
+	t.Parallel()
+
+	p := &Plugin{botID: "bot-id"}
+	controlPost := &model.Post{Id: "control-id", UserId: "bot-id", ChannelId: "dm-id", Message: "notification"}
+	model.ParseMessageAttachment(controlPost, []*model.MessageAttachment{{
+		Text:    "source text",
+		Actions: []*model.PostAction{p.notificationAction(false, false, "source-post-1"), p.mutePostAction("source-post-1")},
+	}})
+	api := &fakeMattermostAPI{
+		post:    controlPost,
+		channel: &model.Channel{Id: "dm-id"},
+		kv:      map[string][]byte{preferenceKeyPrefix + "author-id": []byte("true")},
+	}
+	p.api = api
+
+	code, response := doPostAction(t, p, map[string]any{"action": "mute_post", "post_id": "source-post-1"})
+	if code != http.StatusOK || response == nil {
+		t.Fatalf("mute_post status = %d, want 200", code)
+	}
+	if response.EphemeralText != currentMessages().postMuted {
+		t.Fatalf("mute_post ephemeral = %q", response.EphemeralText)
+	}
+	key := mutedPostKey("author-id", "source-post-1")
+	if len(api.kv[key]) == 0 {
+		t.Fatal("muted post key was not stored")
+	}
+	actions := response.Update.Attachments()[0].Actions
+	if len(actions) != 2 || actions[1].Integration.Context["action"] != "unmute_post" {
+		t.Fatalf("updated actions after mute = %#v, want unmute button second", actions)
+	}
+
+	code, response = doPostAction(t, p, map[string]any{"action": "unmute_post", "post_id": "source-post-1"})
+	if code != http.StatusOK || response == nil {
+		t.Fatalf("unmute_post status = %d, want 200", code)
+	}
+	if response.EphemeralText != currentMessages().postUnmuted {
+		t.Fatalf("unmute_post ephemeral = %q", response.EphemeralText)
+	}
+	if _, exists := api.kv[key]; exists && len(api.kv[key]) != 0 {
+		t.Fatal("muted post key was not cleared")
+	}
+	actions = response.Update.Attachments()[0].Actions
+	if len(actions) != 2 || actions[1].Integration.Context["action"] != "mute_post" {
+		t.Fatalf("updated actions after unmute = %#v, want mute button second", actions)
+	}
+}
+
+func TestMutedPostSkipsNotifyReaction(t *testing.T) {
+	t.Parallel()
+
+	api := reactionTestAPI()
+	p := &Plugin{api: api, botID: "bot-id", siteURL: testSiteURL}
+	p.reactions = newReactionAggregator(p, 5*time.Millisecond, time.Second)
+	defer p.reactions.Close()
+
+	if err := p.setPostMuted("author-id", testPostID); err != nil {
+		t.Fatalf("setPostMuted() error = %v", err)
+	}
+	if err := p.notifyReaction(&model.Reaction{PostId: testPostID, UserId: "reactor-id", EmojiName: "fire"}); err != nil {
+		t.Fatalf("notifyReaction() error = %v", err)
+	}
+	select {
+	case post := <-api.postCreated:
+		t.Fatalf("notification sent for muted post: %#v", post)
+	case <-time.After(80 * time.Millisecond):
+	}
+}
+
+func TestEmojiFilterSignalOnly(t *testing.T) {
+	t.Parallel()
+
+	api := reactionTestAPI()
+	p := &Plugin{api: api, botID: "bot-id", siteURL: testSiteURL}
+	p.reactions = newReactionAggregator(p, 5*time.Millisecond, time.Second)
+	defer p.reactions.Close()
+
+	if err := p.setEmojiFilter("author-id", emojiFilterSignal); err != nil {
+		t.Fatalf("setEmojiFilter() error = %v", err)
+	}
+	if err := p.notifyReaction(&model.Reaction{PostId: testPostID, UserId: "reactor-id", EmojiName: "heart"}); err != nil {
+		t.Fatalf("notifyReaction(heart) error = %v", err)
+	}
+	select {
+	case post := <-api.postCreated:
+		t.Fatalf("non-signal reaction notified in signal mode: %#v", post)
+	case <-time.After(80 * time.Millisecond):
+	}
+
+	if err := p.notifyReaction(&model.Reaction{PostId: testPostID, UserId: "reactor-id", EmojiName: "fire"}); err != nil {
+		t.Fatalf("notifyReaction(fire) error = %v", err)
+	}
+	post := waitForPost(t, api.postCreated)
+	if !strings.Contains(post.Message, "fire") {
+		t.Fatalf("signal reaction notification = %q, want mention of fire", post.Message)
+	}
+
+	// Administrator-customised list replaces the built-in one.
+	p.setPluginSettings(pluginSettings{SignalEmojis: "heart, rocket"})
+	if allowed, err := p.emojiAllowed("author-id", "heart"); err != nil || !allowed {
+		t.Fatalf("emojiAllowed(heart) = %v, %v; want true", allowed, err)
+	}
+	if allowed, err := p.emojiAllowed("author-id", "fire"); err != nil || allowed {
+		t.Fatalf("emojiAllowed(fire) = %v, %v; want false for custom list", allowed, err)
 	}
 }

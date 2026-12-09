@@ -36,6 +36,13 @@
         "type": "bool",
         "default": false,
         "help_text": "When enabled, the bot sends the settings card to every new user during onboarding. Off by default; users can still open the dialog with the bot to get the card."
+      },
+      {
+        "key": "SignalEmojis",
+        "display_name": "Signal emoji names for the important-only filter",
+        "type": "text",
+        "default": "eyes,white_check_mark,heavy_check_mark,question,exclamation,fire,rocket",
+        "help_text": "Comma-separated emoji names considered important when a user enables the important-only filter. Empty means the built-in list above."
       }
     ]
   },

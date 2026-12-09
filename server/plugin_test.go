@@ -709,7 +709,7 @@ func TestReactionNotificationButtonPreservesPostAndChangesToEnable(t *testing.T)
 	}
 	model.ParseMessageAttachment(notificationPost, []*model.MessageAttachment{{
 		Text:    "Исходное сообщение",
-		Actions: []*model.PostAction{p.notificationAction(false, false)},
+		Actions: []*model.PostAction{p.notificationAction(false, false, "")},
 	}})
 	api := &fakeMattermostAPI{
 		post:    notificationPost,
