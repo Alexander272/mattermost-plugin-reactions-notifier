@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
@@ -15,17 +17,22 @@ const (
 	botUsername       = "reactions"
 	botDisplayName    = "Reactions"
 	adminStatsCommand = "getuserspls"
+	slashCommand      = "reactions"
 )
 
 type mattermostAPI interface {
 	EnsureBotUser(bot *model.Bot) (string, error)
 	GetConfig() *model.Config
 	GetPost(postID string) (*model.Post, *model.AppError)
+	GetChannel(channelID string) (*model.Channel, *model.AppError)
 	GetUser(userID string) (*model.User, *model.AppError)
 	GetUsers(options *model.UserGetOptions) ([]*model.User, *model.AppError)
+	GetUserStatus(userID string) (*model.Status, *model.AppError)
 	GetDirectChannel(userID1, userID2 string) (*model.Channel, *model.AppError)
 	CreatePost(post *model.Post) (*model.Post, *model.AppError)
 	HasPermissionTo(userID string, permission *model.Permission) bool
+	LoadPluginConfiguration(dest any) error
+	RegisterCommand(command *model.Command) error
 	KVGet(key string) ([]byte, *model.AppError)
 	KVSet(key string, value []byte) *model.AppError
 	KVSetWithOptions(key string, value []byte, options model.PluginKVSetOptions) (bool, *model.AppError)
@@ -50,6 +57,12 @@ type Plugin struct {
 	onboardingJob    scheduledJob
 	startOnboarding  onboardingStarter
 	reactions        *reactionAggregator
+
+	settingsMu     sync.RWMutex
+	settings       pluginSettings
+	settingsLoaded bool
+	hintMu         sync.Mutex
+	hintLastByUser map[string]time.Time
 }
 
 func (p *Plugin) OnActivate() error {
@@ -58,6 +71,10 @@ func (p *Plugin) OnActivate() error {
 	}
 	if p.api == nil {
 		return errors.New("Mattermost API is not initialized")
+	}
+
+	if err := p.loadPluginSettings(); err != nil {
+		return err
 	}
 
 	config := p.api.GetConfig()
@@ -76,6 +93,15 @@ func (p *Plugin) OnActivate() error {
 	}
 
 	p.botID = botID
+	if err := p.api.RegisterCommand(&model.Command{
+		CreatorId:        botID,
+		Trigger:          slashCommand,
+		AutoComplete:     true,
+		AutoCompleteDesc: currentMessages().commandDescription,
+		AutoCompleteHint: "[on|off|away|online|status|help|stats]",
+	}); err != nil {
+		return fmt.Errorf("register /%s command: %w", slashCommand, err)
+	}
 	p.reactions = newReactionAggregator(p, reactionDebounceInterval, reactionMaxWait)
 	ctx, cancel := context.WithCancel(context.Background())
 	p.onboardingCancel = cancel
@@ -115,9 +141,27 @@ func (p *Plugin) UserHasBeenCreated(_ *plugin.Context, user *model.User) {
 }
 
 func (p *Plugin) MessageHasBeenPosted(_ *plugin.Context, post *model.Post) {
-	if post == nil || p.api == nil || p.botID == "" || post.UserId == p.botID || strings.TrimSpace(post.Message) != adminStatsCommand {
+	if post == nil || p.api == nil || p.botID == "" || post.UserId == p.botID {
 		return
 	}
+
+	if strings.TrimSpace(post.Message) == adminStatsCommand {
+		p.handleAdminStatsMessage(post)
+		return
+	}
+
+	// Any other message in a direct conversation with the bot gets the
+	// interactive settings card (at most once per minute per user): most
+	// users type "hello" or "enable notifications" here instead of using
+	// slash commands or buttons.
+	directChannel, appErr := p.api.GetDirectChannel(p.botID, post.UserId)
+	if appErr != nil || directChannel == nil || directChannel.Id != post.ChannelId {
+		return
+	}
+	p.maybeSendBotDMHint(post)
+}
+
+func (p *Plugin) handleAdminStatsMessage(post *model.Post) {
 	if !p.api.HasPermissionTo(post.UserId, model.PermissionManageSystem) {
 		return
 	}
@@ -133,29 +177,8 @@ func (p *Plugin) MessageHasBeenPosted(_ *plugin.Context, post *model.Post) {
 		return
 	}
 
-	usernames, err := p.enabledUsernames()
-	if err != nil {
-		if p.API != nil {
-			p.API.LogError("Failed to collect notification statistics", "error", err.Error())
-		}
-		_, appErr = p.api.CreatePost(&model.Post{
-			ChannelId: post.ChannelId,
-			UserId:    p.botID,
-			Message:   currentMessages().adminStatsError,
-		})
-		if appErr != nil && p.API != nil {
-			p.API.LogError("Failed to send notification statistics error", "error", appErr.Error())
-		}
-		return
-	}
-
-	for _, message := range enabledUsersReport(usernames) {
-		if _, appErr = p.api.CreatePost(&model.Post{ChannelId: post.ChannelId, UserId: p.botID, Message: message}); appErr != nil {
-			if p.API != nil {
-				p.API.LogError("Failed to send notification statistics", "error", appErr.Error())
-			}
-			return
-		}
+	if err := p.sendEnabledUsersReport(post.ChannelId); err != nil && p.API != nil {
+		p.API.LogError("Failed to collect notification statistics", "error", err.Error())
 	}
 }
 
@@ -209,6 +232,19 @@ func (p *Plugin) notifyReaction(reaction *model.Reaction) error {
 
 	// A user's own reaction is not "someone else", and bot messages must not create noise.
 	if sourcePost.UserId == reaction.UserId || sourcePost.UserId == p.botID {
+		return nil
+	}
+
+	// Service bots must not trigger notifications either.
+	reactor, appErr := p.api.GetUser(reaction.UserId)
+	if appErr != nil {
+		return fmt.Errorf("get reacting user: %w", appErr)
+	}
+	if reactor != nil && reactor.IsBot {
+		return nil
+	}
+
+	if !p.getPluginSettings().AllowDirectMessages && isDirectOrGroupChannel(p.sourceChannelType(sourcePost.ChannelId)) {
 		return nil
 	}
 

@@ -16,7 +16,7 @@ Install only one package. Both packages use the same Plugin ID and contain ident
 ## Features
 
 - Notifications are disabled by default.
-- On first activation, the bot invites every active local user to enable notifications. New users receive the same invitation automatically.
+- Onboarding cards are off by default: the bot invites users only when an administrator enables **Send onboarding cards** in the System Console. Otherwise, a user who opens a direct message with the bot and writes a first message receives the settings card in reply.
 - Notification settings and onboarding markers survive plugin restarts, upgrades, and temporary deactivation.
 - Reactions on the same post are grouped after 20 seconds of inactivity, with a maximum wait of two minutes.
 - A single reaction keeps the original `@username reacted with :emoji:` notification.
@@ -26,9 +26,19 @@ Install only one package. Both packages use the same Plugin ID and contain ident
 - Removed reactions are excluded, and duplicate user/emoji pairs are counted once.
 - Reaction preferences are checked again immediately before a summary is sent.
 - Notifications include a permalink, source post card, and an enable/disable button.
-- An author's own reactions and reactions on bot or incoming webhook posts are ignored.
+- An author's own reactions, reactions by bots, and reactions on bot or incoming webhook posts are ignored.
+- Re-adding a reaction that was already notified about within the last 10 minutes does not send a duplicate.
+- Users can manage notifications with the interactive settings card (buttons in the bot's direct messages) or with the `/reactions` slash command: `/reactions on|off`, `/reactions away|online` (presence mode: only notify while away/offline, or always — the default), and `/reactions status`. Typing any message to the bot opens the settings card.
+- The source post text is quoted in notifications only when an administrator enables it in the System Console, and never for posts from direct or group conversations.
 
 Bots, deleted users, and remote users do not receive onboarding messages. Notification sounds depend on each user's Mattermost settings.
+
+## System Console Settings
+
+- **Enable notifications by default** — users who never toggled notifications receive them by default; an explicit user choice always wins. Off by default.
+- **Allow notifications for direct messages and group chats** — when off, reactions on posts from direct/group conversations never trigger notifications. On by default.
+- **Include source message text in notifications** — when on, notification cards quote the reacted-to post (never for direct/group conversations). Off by default.
+- **Send onboarding cards to new users** — when on, the bot sends the settings card to new users during onboarding. Off by default.
 
 Pending reaction groups are stored in memory. Restarting or upgrading the plugin discards only summaries still waiting for their 20-second window; saved user settings and onboarding markers are not affected. Multi-node aggregation is not coordinated between Mattermost nodes.
 
@@ -45,11 +55,11 @@ Pending reaction groups are stored in memory. Restarting or upgrading the plugin
 2. Open `System Console -> Plugins -> Plugin Management`.
 3. Upload the archive with `Upload Plugin` and enable it.
 
-The bot is created automatically. No token, password, or manual bot setup is required. Existing-user onboarding runs in the background and does not block plugin activation.
+The bot is created automatically. No token, password, or manual bot setup is required. Existing-user onboarding (only when enabled in the System Console) runs in the background and does not block plugin activation.
 
 ## Admin Statistics
 
-A system administrator can send `getuserspls` in a direct message to the `Reactions` bot. The bot replies with the number and usernames of active local users who currently have reaction notifications enabled. The command is ignored outside that direct message and for users without the `manage_system` permission.
+A system administrator can send `getuserspls` in a direct message to the `Reactions` bot, or run `/reactions stats` in any channel. The bot replies with the number and usernames of active local users who currently have reaction notifications enabled. The report is always delivered to the administrator's direct messages with the bot, never to a public channel. The legacy `getuserspls` message is ignored outside that direct message and for users without the `manage_system` permission.
 
 ## Build and Test
 

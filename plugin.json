@@ -6,6 +6,39 @@
   "homepage_url": "https://github.com/sechexx/mattermost-plugin-reactions-notifier",
   "support_url": "https://github.com/sechexx/mattermost-plugin-reactions-notifier/issues",
   "min_server_version": "10.0.0",
+  "settings_schema": {
+    "header": "Reactions Notifier",
+    "settings": [
+      {
+        "key": "DefaultEnabled",
+        "display_name": "Enable notifications by default",
+        "type": "bool",
+        "default": false,
+        "help_text": "When enabled, users who never toggled notifications receive them by default. An explicit user choice always wins."
+      },
+      {
+        "key": "AllowDirectMessages",
+        "display_name": "Allow notifications for direct messages and group chats",
+        "type": "bool",
+        "default": true,
+        "help_text": "When disabled, reactions on posts from direct-message and group conversations are never notified."
+      },
+      {
+        "key": "IncludeMessagePreview",
+        "display_name": "Include source message text in notifications",
+        "type": "bool",
+        "default": false,
+        "help_text": "When enabled, notification cards quote the reacted-to post. Text is never included for posts from direct messages or group chats."
+      },
+      {
+        "key": "SendOnboarding",
+        "display_name": "Send onboarding cards to new users",
+        "type": "bool",
+        "default": false,
+        "help_text": "When enabled, the bot sends the settings card to every new user during onboarding. Off by default; users can still open the dialog with the bot to get the card."
+      }
+    ]
+  },
   "server": {
     "executables": {
       "linux-amd64": "server/dist/plugin-linux-amd64",

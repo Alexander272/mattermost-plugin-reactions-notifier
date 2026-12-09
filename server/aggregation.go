@@ -15,6 +15,11 @@ const (
 	reactionDebounceInterval = 20 * time.Second
 	reactionMaxWait          = 2 * time.Minute
 	maxSummaryEmojis         = 5
+	// sentReactionKeyPrefix + postID + userID + emojiName marks a reaction
+	// that was already included in a sent summary. It suppresses a second
+	// notification when someone removes and re-adds the same reaction.
+	sentReactionKeyPrefix  = "sent_"
+	sentReactionTTLSeconds = 600
 )
 
 type reactionKey struct {
@@ -317,6 +322,47 @@ func (a *reactionAggregator) sealBatchLocked(batch *reactionBatch) {
 	}
 }
 
+type sentClaim struct {
+	key   string
+	lease []byte
+}
+
+func (p *Plugin) claimUnsentReactions(batch reactionBatchSnapshot) ([]pendingReaction, []sentClaim, error) {
+	filtered := make([]pendingReaction, 0, len(batch.reactions))
+	var claims []sentClaim
+	release := func() {
+		for _, claim := range claims {
+			_, _ = p.api.KVCompareAndDelete(claim.key, claim.lease)
+		}
+	}
+	for _, reaction := range batch.reactions {
+		key := sentReactionKeyPrefix + batch.postID + "_" + reaction.userID + "_" + reaction.emojiName
+		lease := []byte("sending_" + model.NewId())
+		claimed, appErr := p.api.KVSetWithOptions(key, lease, model.PluginKVSetOptions{
+			Atomic:          true,
+			OldValue:        nil,
+			ExpireInSeconds: sentReactionTTLSeconds,
+		})
+		if appErr != nil {
+			release()
+			return nil, nil, fmt.Errorf("claim sent reaction marker: %w", appErr)
+		}
+		if !claimed {
+			// Already notified about this exact reaction within the TTL.
+			continue
+		}
+		claims = append(claims, sentClaim{key: key, lease: lease})
+		filtered = append(filtered, reaction)
+	}
+	return filtered, claims, nil
+}
+
+func (p *Plugin) releaseSentClaims(claims []sentClaim) {
+	for _, claim := range claims {
+		_, _ = p.api.KVCompareAndDelete(claim.key, claim.lease)
+	}
+}
+
 func (a *reactionAggregator) sendInflight(batchID uint64) {
 	for {
 		snapshot, generation, exists := a.inflightSnapshot(batchID)
@@ -330,8 +376,27 @@ func (a *reactionAggregator) sendInflight(batchID uint64) {
 			continue
 		}
 
+		fresh, claims, err := a.plugin.claimUnsentReactions(snapshot)
+		if err != nil {
+			if !a.finishInflight(batchID, generation) {
+				continue
+			}
+			if a.plugin.API != nil {
+				a.plugin.API.LogError("Failed to claim reaction notification", "post_id", snapshot.postID, "error", err.Error())
+			}
+			return
+		}
+		if len(fresh) == 0 {
+			if a.finishInflight(batchID, generation) {
+				return
+			}
+			continue
+		}
+		snapshot.reactions = fresh
+
 		notification, err := a.plugin.prepareReactionBatch(snapshot)
 		if err != nil {
+			a.plugin.releaseSentClaims(claims)
 			if !a.finishInflight(batchID, generation) {
 				continue
 			}
@@ -342,6 +407,7 @@ func (a *reactionAggregator) sendInflight(batchID uint64) {
 		}
 		enabled, err := a.plugin.notificationsEnabled(snapshot.authorID)
 		if err != nil {
+			a.plugin.releaseSentClaims(claims)
 			if !a.finishInflight(batchID, generation) {
 				continue
 			}
@@ -350,14 +416,28 @@ func (a *reactionAggregator) sendInflight(batchID uint64) {
 			}
 			return
 		}
+		presenceAllowed, err := a.plugin.presenceAllows(snapshot.authorID)
+		if err != nil && a.plugin.API != nil {
+			a.plugin.API.LogError("Failed to check author presence", "post_id", snapshot.postID, "error", err.Error())
+		}
 		if !a.finishInflight(batchID, generation) {
+			a.plugin.releaseSentClaims(claims)
 			continue
 		}
-		if !enabled || notification == nil {
+		if !enabled || !presenceAllowed || notification == nil {
+			a.plugin.releaseSentClaims(claims)
 			return
 		}
-		if _, appErr := a.plugin.api.CreatePost(notification); appErr != nil && a.plugin.API != nil {
-			a.plugin.API.LogError("Failed to send reaction summary", "post_id", snapshot.postID, "error", appErr.Error())
+		// Claims intentionally stay in KV until their TTL expires: they
+		// suppress repeat notifications for remove-and-re-add cycles.
+		// If sending fails, release them instead: nobody was notified, so
+		// the same reaction may still notify on a later re-add rather
+		// than being silently swallowed for the whole TTL.
+		if _, appErr := a.plugin.api.CreatePost(notification); appErr != nil {
+			a.plugin.releaseSentClaims(claims)
+			if a.plugin.API != nil {
+				a.plugin.API.LogError("Failed to send reaction summary", "post_id", snapshot.postID, "error", appErr.Error())
+			}
 		}
 		return
 	}
@@ -429,7 +509,13 @@ func (p *Plugin) prepareReactionBatch(batch reactionBatchSnapshot) (*model.Post,
 	if err != nil {
 		return nil, err
 	}
-	return p.reactionNotificationPost(sourcePost, message, permalink)
+	// Privacy: the source text is never quoted for posts from direct or
+	// group conversations (unknown channel type counts as private too),
+	// and only when the administrator enabled previews at all.
+	channelType := p.sourceChannelType(sourcePost.ChannelId)
+	includePreview := p.getPluginSettings().IncludeMessagePreview &&
+		channelType != "" && !isDirectOrGroupChannel(channelType)
+	return p.reactionNotificationPost(sourcePost, message, permalink, includePreview)
 }
 
 func (p *Plugin) reactionBatchMessage(reactions []pendingReaction, permalink string) (string, error) {
@@ -469,7 +555,7 @@ func (p *Plugin) reactionBatchMessage(reactions []pendingReaction, permalink str
 	), nil
 }
 
-func (p *Plugin) reactionNotificationPost(sourcePost *model.Post, message, permalink string) (*model.Post, error) {
+func (p *Plugin) reactionNotificationPost(sourcePost *model.Post, message, permalink string, includePreview bool) (*model.Post, error) {
 	sourceAuthor, appErr := p.api.GetUser(sourcePost.UserId)
 	if appErr != nil {
 		return nil, fmt.Errorf("get source post author: %w", appErr)
@@ -491,12 +577,16 @@ func (p *Plugin) reactionNotificationPost(sourcePost *model.Post, message, perma
 	if sourcePost.RootId != "" {
 		footer = messages.threadReply
 	}
+	previewText := ""
+	if includePreview {
+		previewText = sourcePost.Message
+	}
 	model.ParseMessageAttachment(notificationPost, []*model.MessageAttachment{{
 		AuthorName: sourceAuthor.GetDisplayName(model.ShowNicknameFullName),
 		AuthorIcon: fmt.Sprintf("%s/api/v4/users/%s/image", p.siteURL, sourceAuthor.Id),
 		Title:      messages.goToPost,
 		TitleLink:  permalink,
-		Text:       sourcePost.Message,
+		Text:       previewText,
 		Footer:     footer,
 		Timestamp:  sourcePost.CreateAt / 1000,
 		Actions:    []*model.PostAction{p.notificationAction(false, false)},

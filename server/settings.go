@@ -19,6 +19,9 @@ import (
 const (
 	notificationSettingsPath         = "/api/v1/notifications"
 	preferenceKeyPrefix              = "notifications_enabled_"
+	presenceKeyPrefix                = "presence_mode_"
+	presenceModeAlways               = "always"
+	presenceModeAway                 = "away"
 	onboardingKeyPrefix              = "onboarding_v1_"
 	onboardingLastRunKey             = "onboarding_last_run"
 	onboardingPageSize               = 100
@@ -69,6 +72,12 @@ func (p *Plugin) startOnboardingReconciler(ctx context.Context) (scheduledJob, e
 }
 
 func (p *Plugin) reconcileExistingUsers(ctx context.Context, mutex cancellableMutex) error {
+	// Onboarding is opt-in for administrators: while disabled, do nothing
+	// and do not stamp the last-run marker, so enabling the setting takes
+	// effect on the next poll instead of up to one run interval later.
+	if !p.getPluginSettings().SendOnboarding {
+		return nil
+	}
 	if err := mutex.LockWithContext(ctx); err != nil {
 		return err
 	}
@@ -117,10 +126,14 @@ func (p *Plugin) handleNotificationSettings(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	enabled, ok := request.Context["enabled"].(bool)
-	if !ok {
-		http.Error(w, "invalid action", http.StatusBadRequest)
-		return
+	action := ""
+	if a, present := request.Context["action"]; present {
+		s, ok := a.(string)
+		if !ok {
+			http.Error(w, "invalid action", http.StatusBadRequest)
+			return
+		}
+		action = s
 	}
 	updateControl := true
 	if value, exists := request.Context["update_control"]; exists {
@@ -144,24 +157,53 @@ func (p *Plugin) handleNotificationSettings(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	if err := p.setNotificationsEnabled(userID, enabled); err != nil {
-		http.Error(w, "failed to save notification settings", http.StatusInternalServerError)
+	messages := currentMessages()
+	response := &model.PostActionIntegrationResponse{}
+
+	switch action {
+	case "", "enabled":
+		enabled, ok := request.Context["enabled"].(bool)
+		if !ok {
+			http.Error(w, "invalid action", http.StatusBadRequest)
+			return
+		}
+		if err := p.setNotificationsEnabled(userID, enabled); err != nil {
+			http.Error(w, "failed to save notification settings", http.StatusInternalServerError)
+			return
+		}
+		status := messages.notificationsDisabled
+		if enabled {
+			status = messages.notificationsEnabled
+		}
+		response.EphemeralText = status
+		if updateControl {
+			response.Update = p.buildSettingsPost(userID)
+		} else {
+			response.Update = p.updatedReactionNotification(controlPost, enabled)
+		}
+	case "presence_mode":
+		mode, ok := request.Context["mode"].(string)
+		if !ok || (mode != presenceModeAway && mode != presenceModeAlways) {
+			http.Error(w, "invalid mode", http.StatusBadRequest)
+			return
+		}
+		if err := p.setPresenceMode(userID, mode); err != nil {
+			http.Error(w, "failed to save presence mode", http.StatusInternalServerError)
+			return
+		}
+		if mode == presenceModeAway {
+			response.EphemeralText = messages.presenceAwaySet
+		} else {
+			response.EphemeralText = messages.presenceAlwaysSet
+		}
+		if updateControl {
+			response.Update = p.buildSettingsPost(userID)
+		}
+	default:
+		http.Error(w, "unknown action", http.StatusBadRequest)
 		return
 	}
 
-	messages := currentMessages()
-	status := messages.notificationsDisabled
-	if enabled {
-		status = messages.notificationsEnabled
-	}
-	response := &model.PostActionIntegrationResponse{
-		EphemeralText: status,
-	}
-	if updateControl {
-		response.Update = p.notificationSettingsPost("", enabled)
-	} else {
-		response.Update = p.updatedReactionNotification(controlPost, enabled)
-	}
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(response); err != nil && p.API != nil {
 		p.API.LogError("Failed to encode notification settings response", "error", err.Error())
@@ -173,7 +215,83 @@ func (p *Plugin) notificationsEnabled(userID string) (bool, error) {
 	if appErr != nil {
 		return false, fmt.Errorf("get notification preference: %w", appErr)
 	}
-	return string(value) == "true", nil
+	// No explicit user choice stored yet: fall back to the administrator's
+	// DefaultEnabled setting. An explicit "false" always wins over it.
+	switch string(value) {
+	case "true":
+		return true, nil
+	case "false":
+		return false, nil
+	case "":
+		return p.getPluginSettings().DefaultEnabled, nil
+	default:
+		return false, nil
+	}
+}
+
+func (p *Plugin) presenceMode(userID string) (string, error) {
+	value, appErr := p.api.KVGet(presenceKeyPrefix + userID)
+	if appErr != nil {
+		return presenceModeAlways, fmt.Errorf("get presence mode: %w", appErr)
+	}
+	if string(value) == presenceModeAway {
+		return presenceModeAway, nil
+	}
+	return presenceModeAlways, nil
+}
+
+func (p *Plugin) setPresenceMode(userID, mode string) error {
+	if mode != presenceModeAway {
+		mode = presenceModeAlways
+	}
+	if appErr := p.api.KVSet(presenceKeyPrefix+userID, []byte(mode)); appErr != nil {
+		return fmt.Errorf("save presence mode: %w", appErr)
+	}
+	return nil
+}
+
+// presenceAllows reports whether a notification may be sent given the
+// author's presence mode. In "away" mode notifications are suppressed
+// while the author is online. A status lookup failure fails open
+// (notification is sent): presence is a noise filter, not a security gate.
+func (p *Plugin) presenceAllows(userID string) (bool, error) {
+	mode, err := p.presenceMode(userID)
+	if err != nil {
+		return true, err
+	}
+	if mode != presenceModeAway {
+		return true, nil
+	}
+	status, appErr := p.api.GetUserStatus(userID)
+	if appErr != nil {
+		return true, fmt.Errorf("get user status: %w", appErr)
+	}
+	if status != nil && status.Status == model.StatusOnline {
+		return false, nil
+	}
+	return true, nil
+}
+
+// sendEnabledUsersReport posts the enabled-users list to channelID,
+// including the localized error message on failure.
+func (p *Plugin) sendEnabledUsersReport(channelID string) error {
+	usernames, err := p.enabledUsernames()
+	if err != nil {
+		if _, appErr := p.api.CreatePost(&model.Post{
+			ChannelId: channelID,
+			UserId:    p.botID,
+			Message:   currentMessages().adminStatsError,
+		}); appErr != nil && p.API != nil {
+			p.API.LogError("Failed to send notification statistics error", "error", appErr.Error())
+		}
+		return err
+	}
+	for _, message := range enabledUsersReport(usernames) {
+		if _, appErr := p.api.CreatePost(&model.Post{ChannelId: channelID, UserId: p.botID, Message: message}); appErr != nil {
+			return fmt.Errorf("send notification statistics: %w", appErr)
+		}
+	}
+	return nil
 }
 
 func (p *Plugin) setNotificationsEnabled(userID string, enabled bool) error {
@@ -287,6 +405,12 @@ func shouldOnboard(user *model.User) bool {
 }
 
 func (p *Plugin) sendOnboarding(user *model.User) error {
+	// Covers UserHasBeenCreated and direct onboardExistingUsers calls:
+	// without the administrator setting, no onboarding card is claimed
+	// or sent (and no marker is written, so a later opt-in still works).
+	if !p.getPluginSettings().SendOnboarding {
+		return nil
+	}
 	if !shouldOnboard(user) {
 		return errors.New("onboarding user has no id")
 	}
@@ -311,8 +435,7 @@ func (p *Plugin) sendOnboarding(user *model.User) error {
 		}
 	}()
 
-	enabled, err := p.notificationsEnabled(user.Id)
-	if err != nil {
+	if _, err := p.notificationsEnabled(user.Id); err != nil {
 		return err
 	}
 	directChannel, appErr := p.api.GetDirectChannel(p.botID, user.Id)
@@ -323,7 +446,9 @@ func (p *Plugin) sendOnboarding(user *model.User) error {
 		return errors.New("onboarding direct channel has no id")
 	}
 
-	if _, appErr = p.api.CreatePost(p.notificationSettingsPost(directChannel.Id, enabled)); appErr != nil {
+	onboardingPost := p.buildSettingsPost(user.Id)
+	onboardingPost.ChannelId = directChannel.Id
+	if _, appErr = p.api.CreatePost(onboardingPost); appErr != nil {
 		return fmt.Errorf("create onboarding post: %w", appErr)
 	}
 	stored, appErr := p.api.KVCompareAndSet(markerKey, lease, []byte("sent"))
@@ -335,25 +460,6 @@ func (p *Plugin) sendOnboarding(user *model.User) error {
 	}
 	sent = true
 	return nil
-}
-
-func (p *Plugin) notificationSettingsPost(channelID string, enabled bool) *model.Post {
-	messages := currentMessages()
-	message := messages.onboardingDisabled
-	if enabled {
-		message = messages.onboardingEnabled
-	}
-
-	post := &model.Post{
-		ChannelId: channelID,
-		UserId:    p.botID,
-		Message:   message,
-	}
-	model.ParseMessageAttachment(post, []*model.MessageAttachment{{
-		Fallback: message,
-		Actions:  []*model.PostAction{p.notificationAction(!enabled, true)},
-	}})
-	return post
 }
 
 func (p *Plugin) notificationAction(enabled, updateControl bool) *model.PostAction {
@@ -372,11 +478,97 @@ func (p *Plugin) notificationAction(enabled, updateControl bool) *model.PostActi
 		Integration: &model.PostActionIntegration{
 			URL: "/plugins/" + pluginID + notificationSettingsPath,
 			Context: map[string]any{
+				"action":         "enabled",
 				"enabled":        enabled,
 				"update_control": updateControl,
 			},
 		},
 	}
+}
+
+// settingsActions returns both buttons of the settings card:
+//
+//   - toggle notifications on/off,
+//   - toggle presence mode between "always" and "away only".
+func (p *Plugin) settingsActions(enabled bool, presence string) []*model.PostAction {
+	messages := currentMessages()
+
+	// enabled is the current state; the button offers the opposite action.
+	enabledButtonName := messages.disableButton
+	enabledButtonStyle := "danger"
+	if !enabled {
+		enabledButtonName = messages.enableButton
+		enabledButtonStyle = "primary"
+	}
+
+	mode := presenceButtonName(messages, presence)
+
+	return []*model.PostAction{
+		{
+			Id:    "notificationsToggle",
+			Type:  model.PostActionTypeButton,
+			Name:  enabledButtonName,
+			Style: enabledButtonStyle,
+			Integration: &model.PostActionIntegration{
+				URL: "/plugins/" + pluginID + notificationSettingsPath,
+				Context: map[string]any{
+					"action":         "enabled",
+					"enabled":        !enabled,
+					"update_control": true,
+				},
+			},
+		},
+		{
+			Id:    "presenceToggle",
+			Type:  model.PostActionTypeButton,
+			Name:  mode.name,
+			Style: mode.style,
+			Integration: &model.PostActionIntegration{
+				URL: "/plugins/" + pluginID + notificationSettingsPath,
+				Context: map[string]any{
+					"action":         "presence_mode",
+					"mode":           mode.next,
+					"update_control": true,
+				},
+			},
+		},
+	}
+}
+
+type presenceButtonMode struct {
+	name  string
+	style string
+	next  string
+}
+
+func presenceButtonName(messages messages, presence string) presenceButtonMode {
+	if presence == presenceModeAway {
+		return presenceButtonMode{name: messages.presenceButtonAlways, style: "primary", next: presenceModeAlways}
+	}
+	return presenceButtonMode{name: messages.presenceButtonAway, style: "secondary", next: presenceModeAway}
+}
+
+// buildSettingsPost creates (and returns) the full interactive settings card
+// for a user: current notification state, presence mode, and buttons to
+// change both at once.
+func (p *Plugin) buildSettingsPost(userID string) *model.Post {
+	messages := currentMessages()
+	enabled, _ := p.notificationsEnabled(userID)
+	presence, _ := p.presenceMode(userID)
+
+	message := messages.settingsCardText
+
+	post := &model.Post{
+		ChannelId: "",
+		UserId:    p.botID,
+		Message:   message,
+	}
+	model.ParseMessageAttachment(post, []*model.MessageAttachment{{
+		Fallback: message,
+		Text:     message,
+		Actions:  p.settingsActions(enabled, presence),
+	}})
+	return post
 }
 
 func (p *Plugin) updatedReactionNotification(post *model.Post, enabled bool) *model.Post {

@@ -13,8 +13,6 @@ type messages struct {
 	adminEnabledHeader    string
 	adminEmptyList        string
 	adminContinue         string
-	onboardingDisabled    string
-	onboardingEnabled     string
 	disableButton         string
 	enableButton          string
 	singleReaction        string
@@ -28,6 +26,23 @@ type messages struct {
 	threadReply           string
 	goToPost              string
 	more                  string
+	commandDescription    string
+	commandHelp           string
+	commandStatusFormat   string
+	commandUnknownFormat  string
+	commandNoPermission   string
+	commandStatsSent      string
+	commandUnavailable    string
+	stateEnabled          string
+	stateDisabled         string
+	presenceAlways        string
+	presenceAwayOnly      string
+	presenceAlwaysSet     string
+	presenceAwaySet       string
+	presenceButtonAway    string
+	presenceButtonAlways  string
+	settingsCardText      string
+	commandSettingsSent   string
 }
 
 func currentMessages() messages {
@@ -45,8 +60,6 @@ func messagesFor(language string) messages {
 			adminEnabledHeader:    "Users with notifications enabled: **%d**",
 			adminEmptyList:        "The list is empty.",
 			adminContinue:         "List continued:",
-			onboardingDisabled:    "Enable notifications if you want to know when someone reacts to your posts. Notifications are disabled by default.",
-			onboardingEnabled:     "Reaction notifications for your posts are enabled.",
 			disableButton:         "Disable notifications",
 			enableButton:          "Enable notifications",
 			singleReaction:        "@%s reacted with :%s: to your post:\n\n%s",
@@ -60,6 +73,29 @@ func messagesFor(language string) messages {
 			threadReply:           "Thread reply",
 			goToPost:              "Open post",
 			more:                  "and %d more",
+			commandDescription:    "Manage reaction notifications for your posts.",
+			commandHelp: "Reaction notifications:\n" +
+				"`/reactions on` — enable notifications\n" +
+				"`/reactions off` — disable notifications\n" +
+				"`/reactions away` — notify only when you are away/offline\n" +
+				"`/reactions online` — always notify (default)\n" +
+				"`/reactions status` — show current settings\n" +
+				"`/reactions stats` — (system admins) list users with notifications enabled",
+			commandStatusFormat:  "Reaction notifications: **%s**. Presence mode: **%s**.",
+			commandUnknownFormat: "Unknown subcommand: %s. Try `/reactions help`.",
+			commandNoPermission:  "This command requires the Manage System permission.",
+			commandStatsSent:     "The list of users with notifications enabled was sent to your direct messages with the Reactions bot.",
+			commandUnavailable:   "Reactions notifications are unavailable right now. Please try again later.",
+			stateEnabled:         "enabled",
+			stateDisabled:        "disabled",
+			presenceAlways:       "always",
+			presenceAwayOnly:     "only when away or offline",
+			presenceAlwaysSet:    "Notifications will be sent regardless of your status.",
+			presenceAwaySet:      "Notifications will be sent only when your status is away, do-not-disturb or offline.",
+			presenceButtonAway:   "Only when away",
+			presenceButtonAlways: "Notify always",
+			settingsCardText:     "When enabled, I'll send you a direct message when someone reacts to your posts. Use the buttons below or the `/reactions` command to change this anytime.",
+			commandSettingsSent:  "The settings card was sent to your direct conversation with the Reactions bot.",
 		}
 	}
 
@@ -72,8 +108,6 @@ func messagesFor(language string) messages {
 		adminEnabledHeader:    "Уведомления включили: **%d**",
 		adminEmptyList:        "Список пуст.",
 		adminContinue:         "Продолжение списка:",
-		onboardingDisabled:    "Если вы хотите получать уведомления о реакциях на ваши сообщения, включите их кнопкой ниже. По умолчанию уведомления выключены.",
-		onboardingEnabled:     "Уведомления о реакциях на ваши сообщения включены.",
 		disableButton:         "Выключить уведомления",
 		enableButton:          "Включить уведомления",
 		singleReaction:        "@%s поставил реакцию :%s: на ваше сообщение:\n\n%s",
@@ -87,6 +121,29 @@ func messagesFor(language string) messages {
 		threadReply:           "Ответ в треде",
 		goToPost:              "Перейти к сообщению",
 		more:                  "и ещё %d",
+		commandDescription:    "Управление уведомлениями о реакциях на ваши сообщения.",
+		commandHelp: "Уведомления о реакциях:\n" +
+			"`/reactions on` — включить уведомления\n" +
+			"`/reactions off` — выключить уведомления\n" +
+			"`/reactions away` — уведомлять только когда вас нет онлайн\n" +
+			"`/reactions online` — уведомлять всегда (по умолчанию)\n" +
+			"`/reactions status` — показать текущие настройки\n" +
+			"`/reactions stats` — (системным администраторам) список пользователей с включёнными уведомлениями",
+		commandStatusFormat:  "Уведомления о реакциях: **%s**. Режим присутствия: **%s**.",
+		commandUnknownFormat: "Неизвестная подкоманда: %s. Попробуйте `/reactions help`.",
+		commandNoPermission:  "Для этой команды нужно право Manage System.",
+		commandStatsSent:     "Список пользователей с включёнными уведомлениями отправлен вам в личные сообщения с ботом Reactions.",
+		commandUnavailable:   "Уведомления о реакциях сейчас недоступны. Попробуйте позже.",
+		stateEnabled:         "включены",
+		stateDisabled:        "выключены",
+		presenceAlways:       "всегда",
+		presenceAwayOnly:     "только когда вас нет онлайн",
+		presenceAlwaysSet:    "Уведомления будут приходить независимо от вашего статуса.",
+		presenceAwaySet:      "Уведомления будут приходить только когда ваш статус — «нет на месте», «не беспокоить» или «не в сети».",
+		presenceButtonAway:   "Только когда меня нет онлайн",
+		presenceButtonAlways: "Уведомлять всегда",
+		settingsCardText:     "Когда уведомления включены, я буду писать вам в личные сообщения, когда кто-то отреагирует на ваши сообщения. Кнопки ниже или команда `/reactions` позволяют изменить это в любой момент.",
+		commandSettingsSent:  "Карточка настроек отправлена вам в личные сообщения с ботом Reactions.",
 	}
 }
 

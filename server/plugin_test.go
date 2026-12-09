@@ -35,6 +35,10 @@ func TestOnActivateEnsuresBotAndSendsOnboarding(t *testing.T) {
 		},
 		channel: &model.Channel{Id: "dm-id"},
 		kv:      map[string][]byte{},
+		pluginConfig: pluginSettings{
+			SendOnboarding:      true,
+			AllowDirectMessages: true,
+		},
 	}
 	p := newTestPlugin(api)
 
@@ -122,6 +126,7 @@ func TestReconcileExistingUsersDoesNotRepeatRecentRun(t *testing.T) {
 		kv:          map[string][]byte{},
 	}
 	p := &Plugin{api: api, botID: "bot-id"}
+	p.setPluginSettings(pluginSettings{SendOnboarding: true})
 	mutex := &fakeCancellableMutex{}
 
 	if err := p.reconcileExistingUsers(context.Background(), mutex); err != nil {
@@ -147,6 +152,7 @@ func TestSendOnboardingReleasesMarkerAfterPostError(t *testing.T) {
 		kv:        map[string][]byte{},
 	}
 	p := &Plugin{api: api, botID: "bot-id"}
+	p.setPluginSettings(pluginSettings{SendOnboarding: true})
 
 	if err := p.sendOnboarding(&model.User{Id: "author-id", Username: "v.peyter"}); err == nil {
 		t.Fatal("sendOnboarding() error = nil, want an error")
@@ -164,6 +170,7 @@ func TestUserHasBeenCreatedSendsOnboardingOnce(t *testing.T) {
 		kv:      map[string][]byte{},
 	}
 	p := &Plugin{api: api, botID: "bot-id"}
+	p.setPluginSettings(pluginSettings{SendOnboarding: true})
 	user := &model.User{Id: "new-user-id", Username: "new.user"}
 
 	p.UserHasBeenCreated(nil, user)
@@ -280,10 +287,11 @@ func TestNotifyReactionSendsMentionAndPermalinkWhenEnabled(t *testing.T) {
 
 	api := &fakeMattermostAPI{
 		post: &model.Post{
-			Id:       testPostID,
-			UserId:   "author-id",
-			Message:  "Исходное сообщение",
-			CreateAt: 1720000000000,
+			Id:        testPostID,
+			UserId:    "author-id",
+			ChannelId: "channel-id",
+			Message:   "Исходное сообщение",
+			CreateAt:  1720000000000,
 		},
 		users: map[string]*model.User{
 			"reactor-id": {Id: "reactor-id", Username: "alice"},
@@ -296,6 +304,7 @@ func TestNotifyReactionSendsMentionAndPermalinkWhenEnabled(t *testing.T) {
 		},
 	}
 	p := &Plugin{api: api, botID: "bot-id", siteURL: testSiteURL}
+	p.setPluginSettings(pluginSettings{AllowDirectMessages: true, IncludeMessagePreview: true})
 	p.reactions = newReactionAggregator(p, 5*time.Millisecond, time.Second)
 	defer p.reactions.Close()
 
@@ -774,7 +783,7 @@ func assertSettingsButton(t *testing.T, post *model.Post, wantName string, wantE
 		t.Fatal("settings post is nil")
 	}
 	attachments := post.Attachments()
-	if len(attachments) != 1 || len(attachments[0].Actions) != 1 {
+	if len(attachments) != 1 || len(attachments[0].Actions) < 1 {
 		t.Fatalf("unexpected settings attachments: %#v", attachments)
 	}
 	action := attachments[0].Actions[0]
@@ -891,6 +900,14 @@ type fakeMattermostAPI struct {
 	kv                    map[string][]byte
 	kvGetErr              *model.AppError
 	kvSetErr              *model.AppError
+	sourceChannel         *model.Channel
+	sourceChannelErr      *model.AppError
+	status                *model.Status
+	statusErr             *model.AppError
+	pluginConfig          pluginSettings
+	loadConfigErr         error
+	registeredCommands    []*model.Command
+	registerCommandErr    error
 }
 
 func (f *fakeMattermostAPI) EnsureBotUser(bot *model.Bot) (string, error) {
@@ -909,6 +926,33 @@ func (f *fakeMattermostAPI) GetPost(_ string) (*model.Post, *model.AppError) {
 		<-f.continueGetPost
 	}
 	return f.post, f.postErr
+}
+
+func (f *fakeMattermostAPI) GetChannel(channelID string) (*model.Channel, *model.AppError) {
+	if f.sourceChannel != nil {
+		return f.sourceChannel, f.sourceChannelErr
+	}
+	return &model.Channel{Id: channelID, Type: model.ChannelTypeOpen}, f.sourceChannelErr
+}
+
+func (f *fakeMattermostAPI) GetUserStatus(string) (*model.Status, *model.AppError) {
+	return f.status, f.statusErr
+}
+
+func (f *fakeMattermostAPI) LoadPluginConfiguration(dest any) error {
+	if f.loadConfigErr != nil {
+		return f.loadConfigErr
+	}
+	if settings, ok := dest.(*pluginSettings); ok {
+		*settings = f.pluginConfig
+	}
+	return nil
+}
+
+func (f *fakeMattermostAPI) RegisterCommand(command *model.Command) error {
+	commandCopy := *command
+	f.registeredCommands = append(f.registeredCommands, &commandCopy)
+	return f.registerCommandErr
 }
 
 func (f *fakeMattermostAPI) GetUser(userID string) (*model.User, *model.AppError) {
