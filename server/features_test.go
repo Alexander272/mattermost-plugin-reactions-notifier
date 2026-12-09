@@ -661,3 +661,75 @@ func TestEmojiFilterSignalOnly(t *testing.T) {
 		t.Fatalf("emojiAllowed(fire) = %v, %v; want false for custom list", allowed, err)
 	}
 }
+
+func TestChannelAllowsNotificationsRespectsChannelNotifyProps(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name        string
+		channelType model.ChannelType
+		props       model.StringMap
+		want        bool
+	}{
+		{name: "default props allow", channelType: model.ChannelTypeOpen, props: model.GetDefaultChannelNotifyProps(), want: true},
+		{name: "muted open channel suppresses", channelType: model.ChannelTypeOpen, props: model.StringMap{model.MarkUnreadNotifyProp: model.ChannelMarkUnreadMention}, want: false},
+		{name: "muted group channel suppresses", channelType: model.ChannelTypeGroup, props: model.StringMap{model.MarkUnreadNotifyProp: model.ChannelMarkUnreadMention}, want: false},
+		{name: "mark_unread mention ignored for direct", channelType: model.ChannelTypeDirect, props: model.StringMap{model.MarkUnreadNotifyProp: model.ChannelMarkUnreadMention}, want: true},
+		{name: "push none suppresses", channelType: model.ChannelTypeOpen, props: model.StringMap{model.PushNotifyProp: model.ChannelNotifyNone}, want: false},
+		{name: "desktop none suppresses", channelType: model.ChannelTypeOpen, props: model.StringMap{model.DesktopNotifyProp: model.ChannelNotifyNone}, want: false},
+		{name: "push none suppresses for direct too", channelType: model.ChannelTypeDirect, props: model.StringMap{model.PushNotifyProp: model.ChannelNotifyNone}, want: false},
+		{name: "mention levels still allow", channelType: model.ChannelTypeOpen, props: model.StringMap{model.PushNotifyProp: model.ChannelNotifyMention, model.DesktopNotifyProp: model.ChannelNotifyMention}, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := &fakeMattermostAPI{channelMember: &model.ChannelMember{NotifyProps: tc.props}}
+			p := &Plugin{api: api, botID: "bot-id"}
+			allowed, err := p.channelAllowsNotifications("author-id", "channel-id", tc.channelType)
+			if err != nil {
+				t.Fatalf("channelAllowsNotifications() error = %v", err)
+			}
+			if allowed != tc.want {
+				t.Fatalf("channelAllowsNotifications() = %v, want %v (props %#v)", allowed, tc.want, tc.props)
+			}
+		})
+	}
+
+	// Membership lookup failure must fail closed.
+	api := &fakeMattermostAPI{channelMemberErr: model.NewAppError("test", "not a member", nil, "", http.StatusNotFound)}
+	p := &Plugin{api: api, botID: "bot-id"}
+	allowed, err := p.channelAllowsNotifications("author-id", "channel-id", model.ChannelTypePrivate)
+	if err == nil || allowed {
+		t.Fatalf("lookup failure: allowed=%v err=%v, want false with error", allowed, err)
+	}
+}
+
+func TestMutedSourceChannelSuppressesAndReleasesClaims(t *testing.T) {
+	t.Parallel()
+
+	api := reactionTestAPI()
+	api.post.ChannelId = "source-channel"
+	api.sourceChannel = &model.Channel{Id: "source-channel", Type: model.ChannelTypeOpen}
+	api.channelMember = &model.ChannelMember{NotifyProps: model.StringMap{model.MarkUnreadNotifyProp: model.ChannelMarkUnreadMention}}
+	p := &Plugin{api: api, botID: "bot-id", siteURL: testSiteURL}
+	p.reactions = newReactionAggregator(p, 5*time.Millisecond, time.Second)
+	defer p.reactions.Close()
+
+	reaction := &model.Reaction{PostId: testPostID, UserId: "reactor-id", EmojiName: "fire"}
+	if err := p.notifyReaction(reaction); err != nil {
+		t.Fatalf("notifyReaction() error = %v", err)
+	}
+	select {
+	case post := <-api.postCreated:
+		t.Fatalf("notification sent for muted source channel: %#v", post)
+	case <-time.After(80 * time.Millisecond):
+	}
+
+	// Claims were released: unmuting the channel lets the same reaction notify.
+	api.channelMember = &model.ChannelMember{NotifyProps: model.GetDefaultChannelNotifyProps()}
+	if err := p.notifyReaction(reaction); err != nil {
+		t.Fatalf("second notifyReaction() error = %v", err)
+	}
+	post := waitForPost(t, api.postCreated)
+	if !strings.Contains(post.Message, "fire") {
+		t.Fatalf("notification after unmute = %q, want mention of fire", post.Message)
+	}
+}

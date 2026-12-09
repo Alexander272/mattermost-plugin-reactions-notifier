@@ -25,6 +25,7 @@ type mattermostAPI interface {
 	GetConfig() *model.Config
 	GetPost(postID string) (*model.Post, *model.AppError)
 	GetChannel(channelID string) (*model.Channel, *model.AppError)
+	GetChannelMember(channelID, userID string) (*model.ChannelMember, *model.AppError)
 	GetUser(userID string) (*model.User, *model.AppError)
 	GetUsers(options *model.UserGetOptions) ([]*model.User, *model.AppError)
 	GetUserStatus(userID string) (*model.Status, *model.AppError)

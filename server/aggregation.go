@@ -518,6 +518,21 @@ func (p *Plugin) prepareReactionBatch(batch reactionBatchSnapshot) (*model.Post,
 		return nil, nil
 	}
 
+	channelType := p.sourceChannelType(sourcePost.ChannelId)
+	allowed, err := p.channelAllowsNotifications(batch.authorID, sourcePost.ChannelId, channelType)
+	if err != nil {
+		// Fail closed: no notification for a channel the author may
+		// no longer belong to. sendInflight releases the dedup claims
+		// for a nil notification.
+		if p.API != nil {
+			p.API.LogError("Failed to check source channel membership", "post_id", batch.postID, "channel_id", sourcePost.ChannelId, "error", err.Error())
+		}
+		return nil, nil
+	}
+	if !allowed {
+		return nil, nil
+	}
+
 	permalink := fmt.Sprintf("%s/_redirect/pl/%s", p.siteURL, batch.postID)
 	message, err := p.reactionBatchMessage(batch.reactions, permalink)
 	if err != nil {
@@ -526,7 +541,6 @@ func (p *Plugin) prepareReactionBatch(batch reactionBatchSnapshot) (*model.Post,
 	// Privacy: the source text is never quoted for posts from direct or
 	// group conversations (unknown channel type counts as private too),
 	// and only when the administrator enabled previews at all.
-	channelType := p.sourceChannelType(sourcePost.ChannelId)
 	includePreview := p.getPluginSettings().IncludeMessagePreview &&
 		channelType != "" && !isDirectOrGroupChannel(channelType)
 	return p.reactionNotificationPost(sourcePost, message, permalink, includePreview)

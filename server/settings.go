@@ -491,6 +491,40 @@ func (p *Plugin) clearPostMuted(userID, postID string) error {
 	return nil
 }
 
+// channelAllowsNotifications reports whether the author still wants
+// notifications for the source channel: a muted channel
+// (mark_unread=mention) or an explicit desktop/push "none" for that
+// channel suppresses reaction notifications from it, mirroring the
+// user's own channel notification settings. "mention" desktop/push
+// levels still allow: a reaction on your own post is a personal ping.
+//
+// mark_unread is ignored for direct channels, whose members must not be
+// treated as muted by default.
+//
+// A membership lookup error fails closed: the author may have been
+// removed from the channel during the aggregation window, and a post
+// from a channel without access must not be notified about.
+func (p *Plugin) channelAllowsNotifications(userID, channelID string, channelType model.ChannelType) (bool, error) {
+	if channelID == "" {
+		return true, nil
+	}
+	member, appErr := p.api.GetChannelMember(channelID, userID)
+	if appErr != nil {
+		return false, fmt.Errorf("get channel member: %w", appErr)
+	}
+	if member == nil {
+		return false, nil
+	}
+	props := member.NotifyProps
+	if props[model.PushNotifyProp] == model.ChannelNotifyNone || props[model.DesktopNotifyProp] == model.ChannelNotifyNone {
+		return false, nil
+	}
+	if channelType != model.ChannelTypeDirect && props[model.MarkUnreadNotifyProp] == model.ChannelMarkUnreadMention {
+		return false, nil
+	}
+	return true, nil
+}
+
 // sendEnabledUsersReport posts the enabled-users list to channelID,
 // including the localized error message on failure.
 func (p *Plugin) sendEnabledUsersReport(channelID string) error {

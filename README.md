@@ -25,6 +25,7 @@ Install only one package. Both packages use the same Plugin ID and contain ident
 - A one-user summary shows the first five emoji types; a multi-user summary shows the five most frequent emoji types.
 - Removed reactions are excluded, and duplicate user/emoji pairs are counted once.
 - Reaction preferences are checked again immediately before a summary is sent.
+- Reactions on posts from channels the author has muted (or set to never notify on desktop/push) are not notified; a reaction is treated like a mention, so "mention only" channel levels still notify.
 - Notifications include a permalink, source post card, and an enable/disable button.
 - An author's own reactions, reactions by bots, and reactions on bot or incoming webhook posts are ignored.
 - Re-adding a reaction that was already notified about within the last 10 minutes does not send a duplicate.

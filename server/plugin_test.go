@@ -902,6 +902,8 @@ type fakeMattermostAPI struct {
 	kvSetErr              *model.AppError
 	sourceChannel         *model.Channel
 	sourceChannelErr      *model.AppError
+	channelMember         *model.ChannelMember
+	channelMemberErr      *model.AppError
 	status                *model.Status
 	statusErr             *model.AppError
 	pluginConfig          pluginSettings
@@ -933,6 +935,16 @@ func (f *fakeMattermostAPI) GetChannel(channelID string) (*model.Channel, *model
 		return f.sourceChannel, f.sourceChannelErr
 	}
 	return &model.Channel{Id: channelID, Type: model.ChannelTypeOpen}, f.sourceChannelErr
+}
+
+func (f *fakeMattermostAPI) GetChannelMember(string, string) (*model.ChannelMember, *model.AppError) {
+	if f.channelMemberErr != nil {
+		return nil, f.channelMemberErr
+	}
+	if f.channelMember != nil {
+		return f.channelMember, nil
+	}
+	return &model.ChannelMember{NotifyProps: model.GetDefaultChannelNotifyProps()}, nil
 }
 
 func (f *fakeMattermostAPI) GetUserStatus(string) (*model.Status, *model.AppError) {
