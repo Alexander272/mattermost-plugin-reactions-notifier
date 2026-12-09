@@ -26,6 +26,7 @@ type mattermostAPI interface {
 	GetPost(postID string) (*model.Post, *model.AppError)
 	GetChannel(channelID string) (*model.Channel, *model.AppError)
 	GetChannelMember(channelID, userID string) (*model.ChannelMember, *model.AppError)
+	GetThreadFollowers(threadID string) ([]string, *model.AppError)
 	GetUser(userID string) (*model.User, *model.AppError)
 	GetUsers(options *model.UserGetOptions) ([]*model.User, *model.AppError)
 	GetUserStatus(userID string) (*model.Status, *model.AppError)
@@ -227,7 +228,7 @@ func (p *Plugin) notifyReaction(reaction *model.Reaction) error {
 	if sourcePost == nil || sourcePost.UserId == "" {
 		return errors.New("source post has no author")
 	}
-	if sourcePost.GetProp(model.PostPropsFromWebhook) == "true" {
+	if sourcePost.GetProp(model.PostPropsFromWebhook) == "true" || sourcePost.IsSystemMessage() || sourcePost.DeleteAt != 0 {
 		return nil
 	}
 

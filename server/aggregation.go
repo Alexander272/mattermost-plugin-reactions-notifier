@@ -514,7 +514,7 @@ func (p *Plugin) prepareReactionBatch(batch reactionBatchSnapshot) (*model.Post,
 	if sourcePost == nil || sourcePost.UserId != batch.authorID {
 		return nil, errors.New("source post author changed")
 	}
-	if sourcePost.GetProp(model.PostPropsFromWebhook) == "true" || sourcePost.UserId == p.botID {
+	if sourcePost.DeleteAt != 0 || sourcePost.GetProp(model.PostPropsFromWebhook) == "true" || sourcePost.IsSystemMessage() || sourcePost.UserId == p.botID {
 		return nil, nil
 	}
 
@@ -530,6 +530,15 @@ func (p *Plugin) prepareReactionBatch(batch reactionBatchSnapshot) (*model.Post,
 		return nil, nil
 	}
 	if !allowed {
+		return nil, nil
+	}
+
+	follows, err := p.threadAllows(batch.authorID, sourcePost)
+	if err != nil {
+		if p.API != nil {
+			p.API.LogError("Failed to check thread following", "post_id", batch.postID, "error", err.Error())
+		}
+	} else if !follows {
 		return nil, nil
 	}
 

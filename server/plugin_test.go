@@ -904,6 +904,8 @@ type fakeMattermostAPI struct {
 	sourceChannelErr      *model.AppError
 	channelMember         *model.ChannelMember
 	channelMemberErr      *model.AppError
+	threadFollowers       []string
+	threadFollowersErr    *model.AppError
 	status                *model.Status
 	statusErr             *model.AppError
 	pluginConfig          pluginSettings
@@ -945,6 +947,10 @@ func (f *fakeMattermostAPI) GetChannelMember(string, string) (*model.ChannelMemb
 		return f.channelMember, nil
 	}
 	return &model.ChannelMember{NotifyProps: model.GetDefaultChannelNotifyProps()}, nil
+}
+
+func (f *fakeMattermostAPI) GetThreadFollowers(string) ([]string, *model.AppError) {
+	return f.threadFollowers, f.threadFollowersErr
 }
 
 func (f *fakeMattermostAPI) GetUserStatus(string) (*model.Status, *model.AppError) {

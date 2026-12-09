@@ -733,3 +733,150 @@ func TestMutedSourceChannelSuppressesAndReleasesClaims(t *testing.T) {
 		t.Fatalf("notification after unmute = %q, want mention of fire", post.Message)
 	}
 }
+
+func TestPresenceAllowsSuppressesDndInEveryMode(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		mode   string
+		status string
+		want   bool
+	}{
+		{name: "always + dnd suppresses", mode: presenceModeAlways, status: model.StatusDnd, want: false},
+		{name: "away + dnd suppresses", mode: presenceModeAway, status: model.StatusDnd, want: false},
+		{name: "always + online allows", mode: presenceModeAlways, status: model.StatusOnline, want: true},
+		{name: "away + online suppresses", mode: presenceModeAway, status: model.StatusOnline, want: false},
+		{name: "away + away allows", mode: presenceModeAway, status: model.StatusAway, want: true},
+		{name: "always + offline allows", mode: presenceModeAlways, status: model.StatusOffline, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := &fakeMattermostAPI{
+				kv:     map[string][]byte{presenceKeyPrefix + "author-id": []byte(tc.mode)},
+				status: &model.Status{UserId: "author-id", Status: tc.status},
+			}
+			p := &Plugin{api: api, botID: "bot-id"}
+			allowed, err := p.presenceAllows("author-id")
+			if err != nil {
+				t.Fatalf("presenceAllows() error = %v", err)
+			}
+			if allowed != tc.want {
+				t.Fatalf("presenceAllows(mode=%q status=%q) = %v, want %v", tc.mode, tc.status, allowed, tc.want)
+			}
+		})
+	}
+}
+
+func TestSystemMessageAndDeletedPostAreIgnored(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		mutate func(post *model.Post)
+	}{
+		{name: "system message", mutate: func(post *model.Post) { post.Type = "system_add_to_channel" }},
+		{name: "deleted post", mutate: func(post *model.Post) { post.DeleteAt = 1720000001000 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := reactionTestAPI()
+			tc.mutate(api.post)
+			p := &Plugin{api: api, botID: "bot-id", siteURL: testSiteURL}
+			p.reactions = newReactionAggregator(p, 5*time.Millisecond, time.Second)
+			defer p.reactions.Close()
+
+			if err := p.notifyReaction(&model.Reaction{PostId: testPostID, UserId: "reactor-id", EmojiName: "fire"}); err != nil {
+				t.Fatalf("notifyReaction() error = %v", err)
+			}
+			select {
+			case post := <-api.postCreated:
+				t.Fatalf("notification created for %s: %#v", tc.name, post)
+			case <-time.After(80 * time.Millisecond):
+			}
+		})
+	}
+}
+
+func TestPostDeletedDuringAggregationWindowIsNotNotified(t *testing.T) {
+	t.Parallel()
+
+	api := reactionTestAPI()
+	p := &Plugin{api: api, botID: "bot-id", siteURL: testSiteURL}
+	// Long debounce so the deletion lands inside the window.
+	p.reactions = newReactionAggregator(p, 250*time.Millisecond, 10*time.Second)
+	defer p.reactions.Close()
+
+	if err := p.notifyReaction(&model.Reaction{PostId: testPostID, UserId: "reactor-id", EmojiName: "fire"}); err != nil {
+		t.Fatalf("notifyReaction() error = %v", err)
+	}
+	api.post.DeleteAt = 1720000001000
+
+	select {
+	case post := <-api.postCreated:
+		t.Fatalf("notification sent for post deleted during window: %#v", post)
+	case <-time.After(450 * time.Millisecond):
+	}
+}
+
+func TestThreadAllowsUnfollowedThread(t *testing.T) {
+	t.Parallel()
+
+	post := &model.Post{Id: "root-id"}
+	for _, tc := range []struct {
+		name      string
+		followers []string
+		want      bool
+	}{
+		{name: "author follows", followers: []string{"author-id", "other-id"}, want: true},
+		{name: "author unfollowed", followers: []string{"other-id"}, want: false},
+		{name: "no memberships recorded", followers: nil, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := &fakeMattermostAPI{threadFollowers: tc.followers}
+			p := &Plugin{api: api, botID: "bot-id"}
+			allowed, err := p.threadAllows("author-id", post)
+			if err != nil {
+				t.Fatalf("threadAllows() error = %v", err)
+			}
+			if allowed != tc.want {
+				t.Fatalf("threadAllows() = %v, want %v", allowed, tc.want)
+			}
+		})
+	}
+
+	// Lookup errors (e.g. older server without the API) fail open.
+	api := &fakeMattermostAPI{threadFollowersErr: model.NewAppError("test", "unavailable", nil, "", http.StatusNotImplemented)}
+	p := &Plugin{api: api, botID: "bot-id"}
+	allowed, err := p.threadAllows("author-id", post)
+	if !allowed || err == nil {
+		t.Fatalf("lookup failure: allowed=%v err=%v, want true with error", allowed, err)
+	}
+}
+
+func TestUnfollowedThreadSuppressesAndReleasesClaims(t *testing.T) {
+	t.Parallel()
+
+	api := reactionTestAPI()
+	api.threadFollowers = []string{"someone-else"}
+	p := &Plugin{api: api, botID: "bot-id", siteURL: testSiteURL}
+	p.reactions = newReactionAggregator(p, 5*time.Millisecond, time.Second)
+	defer p.reactions.Close()
+
+	reaction := &model.Reaction{PostId: testPostID, UserId: "reactor-id", EmojiName: "fire"}
+	if err := p.notifyReaction(reaction); err != nil {
+		t.Fatalf("notifyReaction() error = %v", err)
+	}
+	select {
+	case post := <-api.postCreated:
+		t.Fatalf("notification sent for unfollowed thread: %#v", post)
+	case <-time.After(80 * time.Millisecond):
+	}
+
+	api.threadFollowers = []string{"author-id"}
+	if err := p.notifyReaction(reaction); err != nil {
+		t.Fatalf("second notifyReaction() error = %v", err)
+	}
+	post := waitForPost(t, api.postCreated)
+	if !strings.Contains(post.Message, "fire") {
+		t.Fatalf("notification after refollow = %q, want mention of fire", post.Message)
+	}
+}

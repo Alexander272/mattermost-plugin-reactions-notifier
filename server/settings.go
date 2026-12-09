@@ -335,25 +335,66 @@ func (p *Plugin) setPresenceMode(userID, mode string) error {
 }
 
 // presenceAllows reports whether a notification may be sent given the
-// author's presence mode. In "away" mode notifications are suppressed
-// while the author is online. A status lookup failure fails open
-// (notification is sent): presence is a noise filter, not a security gate.
+// author's status. Do-not-disturb suppresses in every mode: it is an
+// explicit request for absolute quiet. In "away" mode notifications are
+// additionally suppressed while the author is online. A status lookup
+// failure fails open (notification is sent): presence is a noise
+// filter, not a security gate.
 func (p *Plugin) presenceAllows(userID string) (bool, error) {
 	mode, err := p.presenceMode(userID)
 	if err != nil {
 		return true, err
 	}
-	if mode != presenceModeAway {
-		return true, nil
-	}
 	status, appErr := p.api.GetUserStatus(userID)
 	if appErr != nil {
 		return true, fmt.Errorf("get user status: %w", appErr)
 	}
-	if status != nil && status.Status == model.StatusOnline {
+	if status != nil && status.Status == model.StatusDnd {
+		return false, nil
+	}
+	if mode == presenceModeAway && status != nil && status.Status == model.StatusOnline {
 		return false, nil
 	}
 	return true, nil
+}
+
+// threadAllows reports whether the author still follows the source
+// post's thread. The plugin API has no per-user thread membership
+// lookup (GetThreadMembershipForUser is not exposed to plugins), so
+// this uses GetThreadFollowers: a non-empty follower list not
+// containing the author means they explicitly unfollowed. An empty
+// list (no memberships maintained, e.g. collapsed threads disabled
+// or older server without the API) and lookup errors fail open.
+func (p *Plugin) threadAllows(authorID string, sourcePost *model.Post) (bool, error) {
+	if sourcePost == nil {
+		return true, nil
+	}
+	if api := p.effectiveAPI(); api != nil {
+		if config := api.GetConfig(); config != nil && config.ServiceSettings.CollapsedThreads != nil &&
+			*config.ServiceSettings.CollapsedThreads == model.CollapsedThreadsDisabled {
+			return true, nil
+		}
+	}
+	threadID := sourcePost.RootId
+	if threadID == "" {
+		threadID = sourcePost.Id
+	}
+	if threadID == "" {
+		return true, nil
+	}
+	followers, appErr := p.api.GetThreadFollowers(threadID)
+	if appErr != nil {
+		return true, fmt.Errorf("get thread followers: %w", appErr)
+	}
+	if len(followers) == 0 {
+		return true, nil
+	}
+	for _, followerID := range followers {
+		if followerID == authorID {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // hashedKVKey derives a short, fixed-length KV key from arbitrary parts.

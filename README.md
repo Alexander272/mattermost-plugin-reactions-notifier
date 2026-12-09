@@ -27,7 +27,8 @@ Install only one package. Both packages use the same Plugin ID and contain ident
 - Reaction preferences are checked again immediately before a summary is sent.
 - Reactions on posts from channels the author has muted (or set to never notify on desktop/push) are not notified; a reaction is treated like a mention, so "mention only" channel levels still notify.
 - Notifications include a permalink, source post card, and an enable/disable button.
-- An author's own reactions, reactions by bots, and reactions on bot or incoming webhook posts are ignored.
+- An author's own reactions, reactions by bots, reactions on bot, webhook, system, or deleted posts are ignored.
+- Notifications respect the author's do-not-disturb status (always suppressed), away-only presence mode, temporary pauses, muted posts, and threads the author unfollowed.
 - Re-adding a reaction that was already notified about within the last 10 minutes does not send a duplicate.
 - Users can manage notifications with the interactive settings card (buttons in the bot's direct messages) or with the `/reactions` slash command: `/reactions on|off`, `/reactions away|online` (presence mode: only notify while away/offline, or always — the default), `/reactions mute 8h` / `/reactions unmute` (temporary pause, 5m–168h, resumes automatically), `/reactions filter signal|all` (important reactions only or all reactions), and `/reactions status`. Typing any message to the bot opens the settings card.
 - Each notification carries a "Stop following this post" button: that post stays muted for 7 days (the button then offers to follow it again) without disabling notifications overall.
