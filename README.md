@@ -8,8 +8,8 @@ Each release contains two installable archives:
 
 | File name | Bot language |
 | --- | --- |
-| `com.github.sechexx.reactions-notifier-RUS-<version>.tar.gz` | Russian (Русский) |
-| `com.github.sechexx.reactions-notifier-ENG-<version>.tar.gz` | English |
+| `reactions-notifier-RUS-<version>.tar.gz` | Russian (Русский) |
+| `reactions-notifier-ENG-<version>.tar.gz` | English |
 
 Install only one package. Both packages use the same Plugin ID and contain identical functionality; the plugin description, bot messages, buttons, and post labels are localized. You can switch between RUS and ENG during an upgrade without losing notification settings or onboarding markers.
 

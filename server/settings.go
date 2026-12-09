@@ -17,15 +17,16 @@ import (
 )
 
 const (
-	notificationSettingsPath = "/api/v1/notifications"
-	preferenceKeyPrefix      = "notifications_enabled_"
-	onboardingKeyPrefix      = "onboarding_v1_"
-	onboardingLastRunKey     = "onboarding_last_run"
-	onboardingPageSize       = 100
-	onboardingSendInterval   = 50 * time.Millisecond
-	onboardingPollInterval   = time.Minute
-	onboardingRunInterval    = 15 * time.Minute
-	adminReportMaxLength     = 12000
+	notificationSettingsPath         = "/api/v1/notifications"
+	preferenceKeyPrefix              = "notifications_enabled_"
+	onboardingKeyPrefix              = "onboarding_v1_"
+	onboardingLastRunKey             = "onboarding_last_run"
+	onboardingPageSize               = 100
+	onboardingSendInterval           = 50 * time.Millisecond
+	onboardingPollInterval           = time.Minute
+	onboardingRunInterval            = 15 * time.Minute
+	adminReportMaxLength             = 12000
+	maxNotificationSettingsBodyBytes = 1 << 20
 )
 
 type cancellableMutex interface {
@@ -104,6 +105,7 @@ func (p *Plugin) handleNotificationSettings(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "not authorized", http.StatusUnauthorized)
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxNotificationSettingsBodyBytes)
 
 	var request model.PostActionIntegrationRequest
 	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
@@ -347,7 +349,7 @@ func (p *Plugin) notificationSettingsPost(channelID string, enabled bool) *model
 		UserId:    p.botID,
 		Message:   message,
 	}
-	model.ParseSlackAttachment(post, []*model.SlackAttachment{{
+	model.ParseMessageAttachment(post, []*model.MessageAttachment{{
 		Fallback: message,
 		Actions:  []*model.PostAction{p.notificationAction(!enabled, true)},
 	}})
@@ -380,12 +382,12 @@ func (p *Plugin) notificationAction(enabled, updateControl bool) *model.PostActi
 func (p *Plugin) updatedReactionNotification(post *model.Post, enabled bool) *model.Post {
 	update := post.Clone()
 	attachments := post.Attachments()
-	updatedAttachments := make([]*model.SlackAttachment, 0, len(attachments))
+	updatedAttachments := make([]*model.MessageAttachment, 0, len(attachments))
 	for _, attachment := range attachments {
 		attachmentCopy := *attachment
 		attachmentCopy.Actions = []*model.PostAction{p.notificationAction(!enabled, false)}
 		updatedAttachments = append(updatedAttachments, &attachmentCopy)
 	}
-	model.ParseSlackAttachment(update, updatedAttachments)
+	model.ParseMessageAttachment(update, updatedAttachments)
 	return update
 }

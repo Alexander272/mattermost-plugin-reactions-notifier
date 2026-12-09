@@ -22,6 +22,7 @@ const testPostID = "83p9qdr4r3bn9e95c75bh58fke"
 func TestOnActivateEnsuresBotAndSendsOnboarding(t *testing.T) {
 	t.Parallel()
 
+	remoteClusterID := "remote-cluster"
 	api := &fakeMattermostAPI{
 		botID:  "bot-id",
 		config: testConfig(),
@@ -30,7 +31,7 @@ func TestOnActivateEnsuresBotAndSendsOnboarding(t *testing.T) {
 			{Id: "alice-id", Username: "alice"},
 			{Id: "bot-user-id", Username: "another-bot", IsBot: true},
 			{Id: "deleted-id", Username: "deleted", DeleteAt: 1},
-			{Id: "remote-id", Username: "remote", RemoteId: model.NewString("remote-cluster")},
+			{Id: "remote-id", Username: "remote", RemoteId: &remoteClusterID},
 		},
 		channel: &model.Channel{Id: "dm-id"},
 		kv:      map[string][]byte{},
@@ -697,7 +698,7 @@ func TestReactionNotificationButtonPreservesPostAndChangesToEnable(t *testing.T)
 		ChannelId: "dm-id",
 		Message:   "Уведомление о реакции",
 	}
-	model.ParseSlackAttachment(notificationPost, []*model.SlackAttachment{{
+	model.ParseMessageAttachment(notificationPost, []*model.MessageAttachment{{
 		Text:    "Исходное сообщение",
 		Actions: []*model.PostAction{p.notificationAction(false, false)},
 	}})
@@ -747,6 +748,23 @@ func TestNotificationSettingsRejectsAnotherUser(t *testing.T) {
 
 	if w.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want %d", w.Code, http.StatusUnauthorized)
+	}
+}
+
+func TestNotificationSettingsRejectsOversizedRequestBody(t *testing.T) {
+	t.Parallel()
+
+	api := &fakeMattermostAPI{kv: map[string][]byte{}}
+	p := &Plugin{api: api, botID: "bot-id"}
+	body := bytes.Repeat([]byte("a"), maxNotificationSettingsBodyBytes+1)
+	r := httptest.NewRequest(http.MethodPost, notificationSettingsPath, bytes.NewReader(body))
+	r.Header.Set("Mattermost-User-Id", "author-id")
+	w := httptest.NewRecorder()
+
+	p.ServeHTTP(nil, w, r)
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d; body = %s", w.Code, http.StatusBadRequest, w.Body.String())
 	}
 }
 
@@ -808,7 +826,8 @@ func reactionTestAPI() *fakeMattermostAPI {
 
 func testConfig() *model.Config {
 	config := &model.Config{}
-	config.ServiceSettings.SiteURL = model.NewString(testSiteURL)
+	siteURL := testSiteURL
+	config.ServiceSettings.SiteURL = &siteURL
 	return config
 }
 

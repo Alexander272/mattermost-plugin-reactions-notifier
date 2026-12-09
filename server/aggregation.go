@@ -491,7 +491,7 @@ func (p *Plugin) reactionNotificationPost(sourcePost *model.Post, message, perma
 	if sourcePost.RootId != "" {
 		footer = messages.threadReply
 	}
-	model.ParseSlackAttachment(notificationPost, []*model.SlackAttachment{{
+	model.ParseMessageAttachment(notificationPost, []*model.MessageAttachment{{
 		AuthorName: sourceAuthor.GetDisplayName(model.ShowNicknameFullName),
 		AuthorIcon: fmt.Sprintf("%s/api/v4/users/%s/image", p.siteURL, sourceAuthor.Id),
 		Title:      messages.goToPost,

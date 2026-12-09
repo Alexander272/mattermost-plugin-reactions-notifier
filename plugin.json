@@ -1,5 +1,5 @@
 {
-  "id": "com.github.sechexx.reactions-notifier",
+  "id": "reactions-notifier",
   "name": "Reactions Notifier",
   "description": "Sends opt-in direct message notifications when someone reacts to a user's post.",
   "version": "0.7.0",

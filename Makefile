@@ -1,5 +1,5 @@
 GO ?= go
-PLUGIN_ID := com.github.sechexx.reactions-notifier
+PLUGIN_ID := reactions-notifier
 VERSION ?= 0.7.0
 LANGUAGE ?= ru
 PACKAGE ?= RUS
@@ -8,7 +8,7 @@ DIST_DIR := dist
 BUNDLE_DIR := $(DIST_DIR)/$(PLUGIN_ID)
 SERVER_DIST_DIR := $(BUNDLE_DIR)/server/dist
 
-.PHONY: test test-eng vet build package package-language source-zip release clean
+.PHONY: test test-eng vet vulncheck build package package-language source-zip release clean
 
 test:
 	$(GO) test ./...
@@ -18,6 +18,9 @@ test-eng:
 
 vet:
 	$(GO) vet ./...
+
+vulncheck:
+	$(GO) run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
 build:
 	rm -rf $(BUNDLE_DIR)
@@ -43,6 +46,7 @@ release:
 	$(MAKE) test
 	$(MAKE) test-eng
 	$(MAKE) vet
+	$(MAKE) vulncheck
 	$(MAKE) package VERSION=$(VERSION)
 	$(MAKE) source-zip VERSION=$(VERSION)
 

@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	pluginID          = "com.github.sechexx.reactions-notifier"
+	pluginID          = "reactions-notifier"
 	botUsername       = "reactions"
 	botDisplayName    = "Reactions"
 	adminStatsCommand = "getuserspls"

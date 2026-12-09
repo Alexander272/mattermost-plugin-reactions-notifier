@@ -1,5 +1,5 @@
 {
-  "id": "com.github.sechexx.reactions-notifier",
+  "id": "reactions-notifier",
   "name": "Уведомления о реакциях",
   "description": "Отправляет личные уведомления, когда кто-то ставит реакцию на сообщение пользователя.",
   "version": "0.7.0",
