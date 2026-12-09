@@ -7,6 +7,7 @@ import (
 
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
+	"github.com/sechexx/mattermost-plugin-reactions-notifier/server/settings"
 )
 
 const botDMHintCooldown = time.Minute
@@ -24,7 +25,15 @@ func ephemeralCommandResponse(text string) *model.CommandResponse {
 // ephemeral message.
 func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {
 	messages := currentMessages()
-	if args == nil || p.api == nil || args.UserId == "" {
+	api, botID, _, available := p.runtimeSnapshot()
+	if args == nil || !available || api == nil || botID == "" || args.UserId == "" {
+		return ephemeralCommandResponse(messages.commandUnavailable), nil
+	}
+	if err := p.ensureSettingsManager(); err != nil {
+		return ephemeralCommandResponse(messages.commandUnavailable), nil
+	}
+	settingsManager := p.settingsManagerSnapshot()
+	if settingsManager == nil {
 		return ephemeralCommandResponse(messages.commandUnavailable), nil
 	}
 
@@ -36,17 +45,17 @@ func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*mo
 
 	switch subcommand {
 	case "", "card", "settings":
-		return p.showSettingsCard(args.UserId), nil
+		return p.showSettingsCard(api, botID, args.UserId), nil
 	case "status":
-		enabled, err := p.notificationsEnabled(args.UserId)
+		enabled, err := settingsManager.NotificationsEnabled(args.UserId)
 		if err != nil {
 			return ephemeralCommandResponse(messages.commandUnavailable), nil
 		}
-		mode, err := p.presenceMode(args.UserId)
+		mode, err := settingsManager.PresenceMode(args.UserId)
 		if err != nil {
 			return ephemeralCommandResponse(messages.commandUnavailable), nil
 		}
-		filterMode, err := p.emojiFilterMode(args.UserId)
+		filterMode, err := settingsManager.EmojiFilterMode(args.UserId)
 		if err != nil {
 			return ephemeralCommandResponse(messages.commandUnavailable), nil
 		}
@@ -55,35 +64,35 @@ func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*mo
 			state = messages.stateEnabled
 		}
 		presence := messages.presenceAlways
-		if mode == presenceModeAway {
+		if mode == settings.PresenceModeAway {
 			presence = messages.presenceAwayOnly
 		}
 		filterState := messages.filterAllState
-		if filterMode == emojiFilterSignal {
+		if filterMode == settings.EmojiFilterSignal {
 			filterState = messages.filterSignalState
 		}
 		text := fmt.Sprintf(messages.commandStatusFormat, state, presence, filterState)
-		if until, err := p.mutedUntil(args.UserId); err == nil && !until.IsZero() && time.Now().Before(until) {
+		if until, err := settingsManager.MutedUntil(args.UserId); err == nil && !until.IsZero() && time.Now().Before(until) {
 			text += "\n\n" + fmt.Sprintf(messages.pausedStatusFormat, messages.formatDuration(time.Until(until)))
 		}
 		return ephemeralCommandResponse(text + "\n\n" + messages.commandHelp), nil
 	case "on", "enable":
-		if err := p.setNotificationsEnabled(args.UserId, true); err != nil {
+		if err := settingsManager.SetNotificationsEnabled(args.UserId, true); err != nil {
 			return ephemeralCommandResponse(messages.commandUnavailable), nil
 		}
 		return ephemeralCommandResponse(messages.notificationsEnabled), nil
 	case "off", "disable":
-		if err := p.setNotificationsEnabled(args.UserId, false); err != nil {
+		if err := settingsManager.SetNotificationsEnabled(args.UserId, false); err != nil {
 			return ephemeralCommandResponse(messages.commandUnavailable), nil
 		}
 		return ephemeralCommandResponse(messages.notificationsDisabled), nil
 	case "online", "always":
-		if err := p.setPresenceMode(args.UserId, presenceModeAlways); err != nil {
+		if err := settingsManager.SetPresenceMode(args.UserId, settings.PresenceModeAlways); err != nil {
 			return ephemeralCommandResponse(messages.commandUnavailable), nil
 		}
 		return ephemeralCommandResponse(messages.presenceAlwaysSet), nil
 	case "away":
-		if err := p.setPresenceMode(args.UserId, presenceModeAway); err != nil {
+		if err := settingsManager.SetPresenceMode(args.UserId, settings.PresenceModeAway); err != nil {
 			return ephemeralCommandResponse(messages.commandUnavailable), nil
 		}
 		return ephemeralCommandResponse(messages.presenceAwaySet), nil
@@ -93,15 +102,15 @@ func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*mo
 			durationText = strings.ToLower(parts[2])
 		}
 		duration, err := time.ParseDuration(durationText)
-		if err != nil || !validMuteDuration(duration) {
+		if err != nil || !settings.ValidMuteDuration(duration) {
 			return ephemeralCommandResponse(messages.pauseInvalid), nil
 		}
-		if err := p.setMutedUntil(args.UserId, time.Now().Add(duration)); err != nil {
+		if err := settingsManager.SetMutedUntil(args.UserId, time.Now().Add(duration)); err != nil {
 			return ephemeralCommandResponse(messages.commandUnavailable), nil
 		}
 		return ephemeralCommandResponse(fmt.Sprintf(messages.pauseSetFormat, messages.formatDuration(duration))), nil
 	case "unmute":
-		if err := p.clearMutedUntil(args.UserId); err != nil {
+		if err := settingsManager.ClearMutedUntil(args.UserId); err != nil {
 			return ephemeralCommandResponse(messages.commandUnavailable), nil
 		}
 		return ephemeralCommandResponse(messages.pauseCleared), nil
@@ -111,33 +120,33 @@ func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*mo
 			mode = strings.ToLower(parts[2])
 		}
 		switch mode {
-		case emojiFilterAll:
-			mode = emojiFilterAll
-		case emojiFilterSignal, "important":
-			mode = emojiFilterSignal
+		case settings.EmojiFilterAll:
+			mode = settings.EmojiFilterAll
+		case settings.EmojiFilterSignal, "important":
+			mode = settings.EmojiFilterSignal
 		case "":
-			current, err := p.emojiFilterMode(args.UserId)
+			current, err := settingsManager.EmojiFilterMode(args.UserId)
 			if err != nil {
 				return ephemeralCommandResponse(messages.commandUnavailable), nil
 			}
-			mode = emojiFilterAll
-			if current != emojiFilterSignal {
-				mode = emojiFilterSignal
+			mode = settings.EmojiFilterAll
+			if current != settings.EmojiFilterSignal {
+				mode = settings.EmojiFilterSignal
 			}
 		default:
 			return ephemeralCommandResponse(fmt.Sprintf(messages.invalidFilterFormat, parts[2])), nil
 		}
-		if err := p.setEmojiFilter(args.UserId, mode); err != nil {
+		if err := settingsManager.SetEmojiFilter(args.UserId, mode); err != nil {
 			return ephemeralCommandResponse(messages.commandUnavailable), nil
 		}
-		if mode == emojiFilterSignal {
+		if mode == settings.EmojiFilterSignal {
 			return ephemeralCommandResponse(messages.filterSignalSet), nil
 		}
 		return ephemeralCommandResponse(messages.filterAllSet), nil
 	case "help", "-h", "--help":
 		return ephemeralCommandResponse(messages.commandHelp), nil
 	case "stats":
-		return p.executeStatsCommand(args), nil
+		return p.executeStatsCommand(api, botID, args), nil
 	default:
 		return ephemeralCommandResponse(fmt.Sprintf(messages.commandUnknownFormat, subcommand)), nil
 	}
@@ -146,15 +155,19 @@ func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*mo
 // showSettingsCard posts the interactive settings card into the direct
 // conversation with the bot and replies to the command channel with an
 // ephemeral confirmation.
-func (p *Plugin) showSettingsCard(userID string) *model.CommandResponse {
+func (p *Plugin) showSettingsCard(api mattermostAPI, botID, userID string) *model.CommandResponse {
 	messages := currentMessages()
-	directChannel, appErr := p.api.GetDirectChannel(p.botID, userID)
+	settingsManager := p.settingsManagerSnapshot()
+	if settingsManager == nil {
+		return ephemeralCommandResponse(messages.commandUnavailable)
+	}
+	directChannel, appErr := api.GetDirectChannel(botID, userID)
 	if appErr != nil || directChannel == nil || directChannel.Id == "" {
 		return ephemeralCommandResponse(messages.commandUnavailable)
 	}
-	post := p.buildSettingsPost(userID)
+	post := settingsManager.BuildSettingsPost(userID)
 	post.ChannelId = directChannel.Id
-	if _, appErr := p.api.CreatePost(post); appErr != nil {
+	if _, appErr := api.CreatePost(post); appErr != nil {
 		if p.API != nil {
 			p.API.LogError("Failed to post settings card", "user_id", userID, "error", appErr.Error())
 		}
@@ -163,18 +176,22 @@ func (p *Plugin) showSettingsCard(userID string) *model.CommandResponse {
 	return ephemeralCommandResponse(messages.commandSettingsSent)
 }
 
-func (p *Plugin) executeStatsCommand(args *model.CommandArgs) *model.CommandResponse {
+func (p *Plugin) executeStatsCommand(api mattermostAPI, botID string, args *model.CommandArgs) *model.CommandResponse {
 	messages := currentMessages()
-	if !p.api.HasPermissionTo(args.UserId, model.PermissionManageSystem) {
+	settingsManager := p.settingsManagerSnapshot()
+	if settingsManager == nil {
+		return ephemeralCommandResponse(messages.adminStatsError)
+	}
+	if !api.HasPermissionTo(args.UserId, model.PermissionManageSystem) {
 		return ephemeralCommandResponse(messages.commandNoPermission)
 	}
 	// The report lists usernames: never post it into the channel the
 	// command was typed in, always deliver it to the admin's DM with the bot.
-	directChannel, appErr := p.api.GetDirectChannel(p.botID, args.UserId)
+	directChannel, appErr := api.GetDirectChannel(botID, args.UserId)
 	if appErr != nil || directChannel == nil || directChannel.Id == "" {
 		return ephemeralCommandResponse(messages.adminStatsError)
 	}
-	if err := p.sendEnabledUsersReport(directChannel.Id); err != nil {
+	if err := settingsManager.SendEnabledUsersReport(directChannel.Id); err != nil {
 		if p.API != nil {
 			p.API.LogError("Failed to collect notification statistics", "error", err.Error())
 		}
@@ -186,6 +203,20 @@ func (p *Plugin) executeStatsCommand(args *model.CommandArgs) *model.CommandResp
 // maybeSendBotDMHint replies to free-form messages in a direct conversation
 // with the bot, at most once per botDMHintCooldown per user.
 func (p *Plugin) maybeSendBotDMHint(post *model.Post) {
+	api, _, _, available := p.runtimeSnapshot()
+	if !available || api == nil {
+		return
+	}
+	if err := p.ensureSettingsManager(); err != nil {
+		if p.API != nil {
+			p.API.LogError("Failed to initialize settings manager", "error", err.Error())
+		}
+		return
+	}
+	settingsManager := p.settingsManagerSnapshot()
+	if settingsManager == nil {
+		return
+	}
 	p.hintMu.Lock()
 	if p.hintLastByUser == nil {
 		p.hintLastByUser = make(map[string]time.Time)
@@ -199,9 +230,9 @@ func (p *Plugin) maybeSendBotDMHint(post *model.Post) {
 
 	// The caller verified this is a direct conversation with the bot, so
 	// reply there with the interactive settings card.
-	postMsg := p.buildSettingsPost(post.UserId)
+	postMsg := settingsManager.BuildSettingsPost(post.UserId)
 	postMsg.ChannelId = post.ChannelId
-	if _, appErr := p.api.CreatePost(postMsg); appErr != nil && p.API != nil {
+	if _, appErr := api.CreatePost(postMsg); appErr != nil && p.API != nil {
 		p.API.LogError("Failed to send bot settings card", "user_id", post.UserId, "error", appErr.Error())
 	}
 }

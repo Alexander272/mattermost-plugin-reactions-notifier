@@ -1,0 +1,80 @@
+package notifications
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/mattermost/mattermost/server/public/model"
+)
+
+func (m *Manager) prepareReactionBatch(snapshot batchSnapshot) (*model.Post, error) {
+	if len(snapshot.reactions) == 0 {
+		return nil, nil
+	}
+	sourcePost, appErr := m.deps.API.GetPost(snapshot.postID)
+	if appErr != nil {
+		return nil, fmt.Errorf("get source post: %w", appErr)
+	}
+	if sourcePost == nil || sourcePost.UserId != snapshot.authorID {
+		return nil, errors.New("source post author changed")
+	}
+	if sourcePost.DeleteAt != 0 || sourcePost.GetProp(model.PostPropsFromWebhook) == "true" || sourcePost.IsSystemMessage() || sourcePost.UserId == m.deps.BotID {
+		return nil, nil
+	}
+	channelType := m.deps.SourceChannelType(sourcePost.ChannelId)
+	allowed, err := m.deps.ChannelAllowsNotifications(snapshot.authorID, sourcePost.ChannelId, channelType)
+	if err != nil {
+		m.log("Failed to check source channel membership", "post_id", snapshot.postID, "channel_id", sourcePost.ChannelId, "error", err.Error())
+		return nil, nil
+	}
+	if !allowed {
+		return nil, nil
+	}
+	follows, err := m.deps.ThreadAllows(snapshot.authorID, sourcePost)
+	if err != nil {
+		m.log("Failed to check thread following", "post_id", snapshot.postID, "error", err.Error())
+	} else if !follows {
+		return nil, nil
+	}
+	permalink := fmt.Sprintf("%s/_redirect/pl/%s", m.deps.SiteURL, snapshot.postID)
+	message, err := m.reactionBatchMessage(snapshot.reactions, permalink)
+	if err != nil {
+		return nil, err
+	}
+	includePreview := m.deps.IncludeMessagePreview() && channelType != "" && channelType != model.ChannelTypeDirect && channelType != model.ChannelTypeGroup
+	return m.reactionNotificationPost(sourcePost, message, permalink, includePreview)
+}
+func (m *Manager) reactionNotificationPost(sourcePost *model.Post, message, permalink string, includePreview bool) (*model.Post, error) {
+	sourceAuthor, appErr := m.deps.API.GetUser(sourcePost.UserId)
+	if appErr != nil {
+		return nil, fmt.Errorf("get source post author: %w", appErr)
+	}
+	if sourceAuthor == nil || sourceAuthor.Username == "" {
+		return nil, errors.New("source post author has no username")
+	}
+	directChannel, appErr := m.deps.API.GetDirectChannel(m.deps.BotID, sourcePost.UserId)
+	if appErr != nil {
+		return nil, fmt.Errorf("get direct channel: %w", appErr)
+	}
+	if directChannel == nil || directChannel.Id == "" {
+		return nil, errors.New("direct channel has no id")
+	}
+	post := &model.Post{ChannelId: directChannel.Id, UserId: m.deps.BotID, Message: message}
+	text := m.deps.LocalizedText()
+	footer := text.SourcePost
+	if sourcePost.RootId != "" {
+		footer = text.ThreadReply
+	}
+	preview := ""
+	if includePreview {
+		preview = sourcePost.Message
+	}
+	model.ParseMessageAttachment(post, []*model.MessageAttachment{{
+		AuthorName: sourceAuthor.GetDisplayName(model.ShowNicknameFullName),
+		AuthorIcon: fmt.Sprintf("%s/api/v4/users/%s/image", m.deps.SiteURL, sourceAuthor.Id),
+		Title:      text.GoToPost, TitleLink: permalink, Text: preview, Footer: footer,
+		Timestamp: sourcePost.CreateAt / 1000,
+		Actions:   m.deps.NotificationActions(true, sourcePost.Id, false),
+	}})
+	return post, nil
+}

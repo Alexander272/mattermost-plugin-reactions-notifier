@@ -16,8 +16,6 @@ type pluginSettings struct {
 	SignalEmojis          string `json:"SignalEmojis"`
 }
 
-const defaultSignalEmojis = "eyes,white_check_mark,heavy_check_mark,question,exclamation,fire,rocket"
-
 func defaultPluginSettings() pluginSettings {
 	return pluginSettings{
 		AllowDirectMessages: true,
@@ -25,8 +23,9 @@ func defaultPluginSettings() pluginSettings {
 }
 
 func (p *Plugin) effectiveAPI() mattermostAPI {
-	if p.api != nil {
-		return p.api
+	api, _, _, _ := p.runtimeSnapshot()
+	if api != nil {
+		return api
 	}
 	return p.API
 }
@@ -80,7 +79,11 @@ func (p *Plugin) sourceChannelType(channelID string) model.ChannelType {
 	if channelID == "" {
 		return ""
 	}
-	channel, appErr := p.api.GetChannel(channelID)
+	api, _, _, _ := p.runtimeSnapshot()
+	if api == nil {
+		return ""
+	}
+	channel, appErr := api.GetChannel(channelID)
 	if appErr != nil || channel == nil {
 		return ""
 	}

@@ -10,6 +10,9 @@ import (
 
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
+	"github.com/mattermost/mattermost/server/public/pluginapi/cluster"
+	"github.com/sechexx/mattermost-plugin-reactions-notifier/server/notifications"
+	"github.com/sechexx/mattermost-plugin-reactions-notifier/server/settings"
 )
 
 const (
@@ -42,11 +45,9 @@ type mattermostAPI interface {
 	KVCompareAndDelete(key string, oldValue []byte) (bool, *model.AppError)
 }
 
-type scheduledJob interface {
-	Close() error
-}
+type scheduledJob = settings.ScheduledJob
 
-type onboardingStarter func(ctx context.Context) (scheduledJob, error)
+type onboardingStarter func(ctx context.Context) (settings.ScheduledJob, error)
 
 type Plugin struct {
 	plugin.MattermostPlugin
@@ -58,8 +59,13 @@ type Plugin struct {
 	onboardingCancel context.CancelFunc
 	onboardingJob    scheduledJob
 	startOnboarding  onboardingStarter
-	reactions        *reactionAggregator
+	reactions        *notifications.Manager
+	settingsManager  *settings.Manager
 
+	lifecycleMu    sync.Mutex
+	managerMu      sync.RWMutex
+	activating     bool
+	deactivated    bool
 	settingsMu     sync.RWMutex
 	settings       pluginSettings
 	settingsLoaded bool
@@ -67,11 +73,145 @@ type Plugin struct {
 	hintLastByUser map[string]time.Time
 }
 
-func (p *Plugin) OnActivate() error {
+func (p *Plugin) settingsManagerSnapshot() *settings.Manager {
+	p.managerMu.RLock()
+	defer p.managerMu.RUnlock()
+	return p.settingsManager
+}
+
+func (p *Plugin) reactionManagerSnapshot() *notifications.Manager {
+	p.managerMu.RLock()
+	defer p.managerMu.RUnlock()
+	return p.reactions
+}
+
+// runtimeSnapshot returns the fields that identify the active Mattermost
+// plugin runtime. Callers must use the returned values rather than reading
+// api/botID/siteURL while activation or deactivation can run concurrently.
+func (p *Plugin) runtimeSnapshot() (mattermostAPI, string, string, bool) {
+	p.managerMu.RLock()
+	defer p.managerMu.RUnlock()
+	return p.api, p.botID, p.siteURL, !p.activating && !p.deactivated
+}
+
+func (p *Plugin) installReactionManager(manager *notifications.Manager) {
+	p.managerMu.Lock()
+	p.reactions = manager
+	p.managerMu.Unlock()
+}
+
+func (p *Plugin) ensureSettingsManager() error {
+	p.managerMu.Lock()
+	defer p.managerMu.Unlock()
+	if p.deactivated || p.activating {
+		return errors.New("plugin is not ready")
+	}
+	if p.settingsManager != nil {
+		return nil
+	}
+	manager, err := settings.New(p.settingsDependencies())
+	if err != nil {
+		return err
+	}
+	p.settingsManager = manager
+	return nil
+}
+
+func (p *Plugin) ensureReactionManager() (*notifications.Manager, error) {
+	p.managerMu.Lock()
+	defer p.managerMu.Unlock()
+	if p.deactivated || p.activating {
+		return nil, errors.New("plugin is not ready")
+	}
+	if p.reactions != nil {
+		return p.reactions, nil
+	}
+	if p.settingsManager == nil {
+		return nil, errors.New("settings manager is not initialized")
+	}
+	manager, err := notifications.New(p.notificationDependenciesFor(p.settingsManager))
+	if err != nil {
+		return nil, err
+	}
+	p.reactions = manager
+	return manager, nil
+}
+
+func (p *Plugin) settingsDependencies() settings.Dependencies {
+	return settings.Dependencies{
+		API: p.api, BotID: p.botID, PluginID: pluginID,
+		DefaultEnabled: func() bool { return p.getPluginSettings().DefaultEnabled },
+		SignalEmojis:   func() string { return p.getPluginSettings().SignalEmojis },
+		SendOnboarding: func() bool { return p.getPluginSettings().SendOnboarding },
+		CollapsedThreadsDisabled: func() bool {
+			api := p.effectiveAPI()
+			if api == nil {
+				return false
+			}
+			config := api.GetConfig()
+			return config != nil && config.ServiceSettings.CollapsedThreads != nil &&
+				*config.ServiceSettings.CollapsedThreads == model.CollapsedThreadsDisabled
+		},
+		NewMutex: func(name string) (settings.CancellableMutex, error) {
+			if p.API == nil {
+				return nil, errors.New("Mattermost plugin API is not initialized")
+			}
+			return cluster.NewMutex(p.API, name)
+		},
+		Text: func() settings.Text {
+			m := currentMessages()
+			return settings.Text{
+				DisableButton: m.disableButton, EnableButton: m.enableButton,
+				PresenceButtonAway: m.presenceButtonAway, PresenceButtonAlways: m.presenceButtonAlways,
+				PauseButton: m.pauseButton, UnpauseButton: m.unpauseButton,
+				FilterSignalButton: m.filterSignalButton, FilterAllButton: m.filterAllButton,
+				MutePostButton: m.mutePostButton, UnmutePostButton: m.unmutePostButton,
+				SettingsCardText: m.settingsCardText, PausedStatusFormat: m.pausedStatusFormat,
+				FilterSignalSet: m.filterSignalSet, NotificationsDisabled: m.notificationsDisabled,
+				NotificationsEnabled: m.notificationsEnabled, PresenceAwaySet: m.presenceAwaySet,
+				PresenceAlwaysSet: m.presenceAlwaysSet, PauseCleared: m.pauseCleared,
+				PauseSetFormat: m.pauseSetFormat, FilterAllSet: m.filterAllSet,
+				PostMuted: m.postMuted, PostUnmuted: m.postUnmuted,
+				AdminStatsError: m.adminStatsError, AdminEnabledHeader: m.adminEnabledHeader,
+				AdminEmptyList: m.adminEmptyList, AdminContinue: m.adminContinue,
+				DurationMinutes: m.durationMinutes, DurationHours: m.durationHours, DurationDays: m.durationDays,
+			}
+		},
+		LogError: func(message string, keyValuePairs ...any) {
+			if p.API != nil {
+				p.API.LogError(message, keyValuePairs...)
+			}
+		},
+	}
+}
+
+func (p *Plugin) OnActivate() (activationErr error) {
+	p.lifecycleMu.Lock()
+	defer p.lifecycleMu.Unlock()
+
+	p.managerMu.Lock()
+	p.activating = true
+	p.deactivated = false
 	if p.api == nil {
 		p.api = p.API
 	}
-	if p.api == nil {
+	api := p.api
+	p.managerMu.Unlock()
+	activated := false
+	defer func() {
+		var manager *notifications.Manager
+		p.managerMu.Lock()
+		p.activating = false
+		if !activated {
+			p.deactivated = true
+			manager = p.reactions
+		}
+		p.managerMu.Unlock()
+		if manager != nil {
+			manager.Close()
+		}
+	}()
+	if api == nil {
 		return errors.New("Mattermost API is not initialized")
 	}
 
@@ -79,13 +219,15 @@ func (p *Plugin) OnActivate() error {
 		return err
 	}
 
-	config := p.api.GetConfig()
+	config := api.GetConfig()
 	if config == nil || config.ServiceSettings.SiteURL == nil || strings.TrimSpace(*config.ServiceSettings.SiteURL) == "" {
 		return errors.New("Mattermost SiteURL is not configured")
 	}
+	p.managerMu.Lock()
 	p.siteURL = strings.TrimRight(strings.TrimSpace(*config.ServiceSettings.SiteURL), "/")
+	p.managerMu.Unlock()
 
-	botID, err := p.api.EnsureBotUser(&model.Bot{
+	botID, err := api.EnsureBotUser(&model.Bot{
 		Username:    botUsername,
 		DisplayName: botDisplayName,
 		Description: currentMessages().botDescription,
@@ -94,8 +236,17 @@ func (p *Plugin) OnActivate() error {
 		return fmt.Errorf("ensure reactions bot: %w", err)
 	}
 
+	p.managerMu.Lock()
 	p.botID = botID
-	if err := p.api.RegisterCommand(&model.Command{
+	settingsManager, err := settings.New(p.settingsDependencies())
+	if err == nil {
+		p.settingsManager = settingsManager
+	}
+	p.managerMu.Unlock()
+	if err != nil {
+		return fmt.Errorf("initialize settings manager: %w", err)
+	}
+	if err := api.RegisterCommand(&model.Command{
 		CreatorId:        botID,
 		Trigger:          slashCommand,
 		AutoComplete:     true,
@@ -104,12 +255,18 @@ func (p *Plugin) OnActivate() error {
 	}); err != nil {
 		return fmt.Errorf("register /%s command: %w", slashCommand, err)
 	}
-	p.reactions = newReactionAggregator(p, reactionDebounceInterval, reactionMaxWait)
+	manager, err := notifications.New(p.notificationDependenciesFor(settingsManager))
+	if err != nil {
+		return fmt.Errorf("initialize reaction notifications: %w", err)
+	}
+	p.managerMu.Lock()
+	p.reactions = manager
+	p.managerMu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	p.onboardingCancel = cancel
 	start := p.startOnboarding
 	if start == nil {
-		start = p.startOnboardingReconciler
+		start = settingsManager.StartOnboardingReconciler
 	}
 	job, err := start(ctx)
 	if err != nil {
@@ -117,160 +274,26 @@ func (p *Plugin) OnActivate() error {
 		return fmt.Errorf("schedule user onboarding: %w", err)
 	}
 	p.onboardingJob = job
+	activated = true
 	return nil
 }
 
 func (p *Plugin) OnDeactivate() error {
+	p.lifecycleMu.Lock()
+	defer p.lifecycleMu.Unlock()
+
 	if p.onboardingCancel != nil {
 		p.onboardingCancel()
 	}
-	if p.reactions != nil {
-		p.reactions.Close()
+	p.managerMu.Lock()
+	p.deactivated = true
+	manager := p.reactions
+	p.managerMu.Unlock()
+	if manager != nil {
+		manager.Close()
 	}
 	if p.onboardingJob != nil {
 		return p.onboardingJob.Close()
 	}
-	return nil
-}
-
-func (p *Plugin) UserHasBeenCreated(_ *plugin.Context, user *model.User) {
-	if !shouldOnboard(user) {
-		return
-	}
-	if err := p.sendOnboarding(user); err != nil && p.API != nil {
-		p.API.LogError("Failed to onboard new user", "user_id", user.Id, "error", err.Error())
-	}
-}
-
-func (p *Plugin) MessageHasBeenPosted(_ *plugin.Context, post *model.Post) {
-	if post == nil || p.api == nil || p.botID == "" || post.UserId == p.botID {
-		return
-	}
-
-	if strings.TrimSpace(post.Message) == adminStatsCommand {
-		p.handleAdminStatsMessage(post)
-		return
-	}
-
-	// Any other message in a direct conversation with the bot gets the
-	// interactive settings card (at most once per minute per user): most
-	// users type "hello" or "enable notifications" here instead of using
-	// slash commands or buttons.
-	directChannel, appErr := p.api.GetDirectChannel(p.botID, post.UserId)
-	if appErr != nil || directChannel == nil || directChannel.Id != post.ChannelId {
-		return
-	}
-	p.maybeSendBotDMHint(post)
-}
-
-func (p *Plugin) handleAdminStatsMessage(post *model.Post) {
-	if !p.api.HasPermissionTo(post.UserId, model.PermissionManageSystem) {
-		return
-	}
-
-	directChannel, appErr := p.api.GetDirectChannel(p.botID, post.UserId)
-	if appErr != nil {
-		if p.API != nil {
-			p.API.LogError("Failed to get admin direct channel", "error", appErr.Error())
-		}
-		return
-	}
-	if directChannel == nil || directChannel.Id != post.ChannelId {
-		return
-	}
-
-	if err := p.sendEnabledUsersReport(post.ChannelId); err != nil && p.API != nil {
-		p.API.LogError("Failed to collect notification statistics", "error", err.Error())
-	}
-}
-
-func (p *Plugin) ReactionHasBeenAdded(_ *plugin.Context, reaction *model.Reaction) {
-	if err := p.notifyReaction(reaction); err != nil && p.API != nil {
-		postID := ""
-		if reaction != nil {
-			postID = reaction.PostId
-		}
-		p.API.LogError("Failed to send reaction notification", "post_id", postID, "error", err.Error())
-	}
-}
-
-func (p *Plugin) ReactionHasBeenRemoved(_ *plugin.Context, reaction *model.Reaction) {
-	if p.reactions != nil {
-		p.reactions.Remove(reaction)
-	}
-}
-
-func (p *Plugin) notifyReaction(reaction *model.Reaction) error {
-	if p.api == nil || p.botID == "" {
-		return errors.New("plugin is not activated")
-	}
-	if reaction == nil || reaction.PostId == "" || reaction.UserId == "" || reaction.EmojiName == "" {
-		return errors.New("reaction is incomplete")
-	}
-	if p.reactions == nil {
-		p.reactions = newReactionAggregator(p, reactionDebounceInterval, reactionMaxWait)
-	}
-	reservation, reserved := p.reactions.Reserve(reaction)
-	if !reserved {
-		return nil
-	}
-	confirmed := false
-	defer func() {
-		if !confirmed {
-			p.reactions.Cancel(reservation)
-		}
-	}()
-
-	sourcePost, appErr := p.api.GetPost(reaction.PostId)
-	if appErr != nil {
-		return fmt.Errorf("get source post: %w", appErr)
-	}
-	if sourcePost == nil || sourcePost.UserId == "" {
-		return errors.New("source post has no author")
-	}
-	if sourcePost.GetProp(model.PostPropsFromWebhook) == "true" || sourcePost.IsSystemMessage() || sourcePost.DeleteAt != 0 {
-		return nil
-	}
-
-	// A user's own reaction is not "someone else", and bot messages must not create noise.
-	if sourcePost.UserId == reaction.UserId || sourcePost.UserId == p.botID {
-		return nil
-	}
-
-	// Service bots must not trigger notifications either.
-	reactor, appErr := p.api.GetUser(reaction.UserId)
-	if appErr != nil {
-		return fmt.Errorf("get reacting user: %w", appErr)
-	}
-	if reactor != nil && reactor.IsBot {
-		return nil
-	}
-
-	if !p.getPluginSettings().AllowDirectMessages && isDirectOrGroupChannel(p.sourceChannelType(sourcePost.ChannelId)) {
-		return nil
-	}
-
-	enabled, err := p.notificationsEnabled(sourcePost.UserId)
-	if err != nil {
-		return err
-	}
-	if !enabled {
-		return nil
-	}
-	muted, err := p.isPostMuted(sourcePost.UserId, sourcePost.Id)
-	if err != nil {
-		return err
-	}
-	if muted {
-		return nil
-	}
-	allowed, err := p.emojiAllowed(sourcePost.UserId, reaction.EmojiName)
-	if err != nil {
-		return err
-	}
-	if !allowed {
-		return nil
-	}
-	confirmed = p.reactions.Confirm(reservation, sourcePost.UserId)
 	return nil
 }
