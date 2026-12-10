@@ -10,7 +10,13 @@ import (
 	"github.com/sechexx/mattermost-plugin-reactions-notifier/server/settings"
 )
 
-const botDMHintCooldown = time.Minute
+const (
+	botDMHintCooldown  = time.Minute
+	botDMHintKeyPrefix = "dm_hint_"
+	botDMIntentEnable  = "enable"
+	botDMIntentDisable = "disable"
+	botDMIntentHelp    = "help"
+)
 
 func ephemeralCommandResponse(text string) *model.CommandResponse {
 	return &model.CommandResponse{
@@ -201,10 +207,37 @@ func (p *Plugin) executeStatsCommand(api mattermostAPI, botID string, args *mode
 	return ephemeralCommandResponse(messages.commandStatsSent)
 }
 
-// maybeSendBotDMHint replies to free-form messages in a direct conversation
-// with the bot, at most once per botDMHintCooldown per user.
+// classifyBotDMIntent recognizes short direct commands typed to the bot
+// ("on", "enable notifications", "выключи", "help", ...). Anything else
+// returns "" and falls through to the settings-card hint.
+func classifyBotDMIntent(message string) string {
+	switch strings.ToLower(strings.TrimSpace(message)) {
+	case "enable", "on", "enable notifications", "turn on",
+		"включи", "включить", "включить уведомления", "включи уведомления":
+		return botDMIntentEnable
+	case "disable", "off", "disable notifications", "turn off",
+		"выключи", "выключить", "выключить уведомления", "выключи уведомления":
+		return botDMIntentDisable
+	case "help", "помощь", "справка":
+		return botDMIntentHelp
+	default:
+		return ""
+	}
+}
+
+func (p *Plugin) sendBotDMReply(api mattermostAPI, botID, channelID, userID, text string) {
+	if _, appErr := api.CreatePost(&model.Post{ChannelId: channelID, UserId: botID, Message: text}); appErr != nil && p.API != nil {
+		p.API.LogError("Failed to send bot DM reply", "user_id", userID, "error", appErr.Error())
+	}
+}
+
+// maybeSendBotDMHint replies to direct messages sent to the bot. Obvious
+// one-word intents are applied directly with a short reply; anything else
+// gets the interactive settings card at most once per botDMHintCooldown
+// per user. The cooldown lives in plugin KV so it is shared across plugin
+// instances and survives restarts.
 func (p *Plugin) maybeSendBotDMHint(post *model.Post) {
-	api, _, _, available := p.runtimeSnapshot()
+	api, botID, _, available := p.runtimeSnapshot()
 	if !available || api == nil {
 		return
 	}
@@ -218,16 +251,43 @@ func (p *Plugin) maybeSendBotDMHint(post *model.Post) {
 	if settingsManager == nil {
 		return
 	}
-	p.hintMu.Lock()
-	if p.hintLastByUser == nil {
-		p.hintLastByUser = make(map[string]time.Time)
-	}
-	if last, ok := p.hintLastByUser[post.UserId]; ok && time.Since(last) < botDMHintCooldown {
-		p.hintMu.Unlock()
+	messages := p.messagesForUser(post.UserId)
+	switch classifyBotDMIntent(post.Message) {
+	case botDMIntentEnable:
+		if err := settingsManager.SetNotificationsEnabled(post.UserId, true); err != nil {
+			if p.API != nil {
+				p.API.LogError("Failed to enable notifications from DM", "user_id", post.UserId, "error", err.Error())
+			}
+			return
+		}
+		p.sendBotDMReply(api, botID, post.ChannelId, post.UserId, messages.notificationsEnabled)
+		return
+	case botDMIntentDisable:
+		if err := settingsManager.SetNotificationsEnabled(post.UserId, false); err != nil {
+			if p.API != nil {
+				p.API.LogError("Failed to disable notifications from DM", "user_id", post.UserId, "error", err.Error())
+			}
+			return
+		}
+		p.sendBotDMReply(api, botID, post.ChannelId, post.UserId, messages.notificationsDisabled)
+		return
+	case botDMIntentHelp:
+		p.sendBotDMReply(api, botID, post.ChannelId, post.UserId, messages.commandHelp)
 		return
 	}
-	p.hintLastByUser[post.UserId] = time.Now()
-	p.hintMu.Unlock()
+
+	claimed, appErr := api.KVSetWithOptions(botDMHintKeyPrefix+post.UserId, []byte("1"), model.PluginKVSetOptions{
+		Atomic: true, OldValue: nil, ExpireInSeconds: int64(botDMHintCooldown / time.Second),
+	})
+	if appErr != nil {
+		if p.API != nil {
+			p.API.LogError("Failed to claim bot DM hint cooldown", "user_id", post.UserId, "error", appErr.Error())
+		}
+		return
+	}
+	if !claimed {
+		return
+	}
 
 	// The caller verified this is a direct conversation with the bot, so
 	// reply there with the interactive settings card.

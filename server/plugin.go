@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
@@ -69,8 +68,6 @@ type Plugin struct {
 	settingsMu     sync.RWMutex
 	settings       pluginSettings
 	settingsLoaded bool
-	hintMu         sync.Mutex
-	hintLastByUser map[string]time.Time
 }
 
 func (p *Plugin) settingsManagerSnapshot() *settings.Manager {

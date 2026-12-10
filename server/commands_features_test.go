@@ -115,6 +115,53 @@ func TestExecuteCommandMuteAndUnmute(t *testing.T) {
 		t.Fatalf("mutedUntil after unmute = %v, want zero", until)
 	}
 }
+func TestBotDMIntentsAndHintCooldown(t *testing.T) {
+	t.Parallel()
+
+	api := &fakeMattermostAPI{
+		channel: &model.Channel{Id: "dm-id"},
+		users:   map[string]*model.User{"author-id": {Id: "author-id", Username: "author"}},
+		kv:      map[string][]byte{},
+	}
+	p := &Plugin{api: api, botID: "bot-id"}
+	dmPost := func(message string) *model.Post {
+		return &model.Post{UserId: "author-id", ChannelId: "dm-id", Message: message}
+	}
+
+	// Free-form text gets the settings card once; the KV cooldown claim
+	// suppresses an immediate second card.
+	p.maybeSendBotDMHint(dmPost("hello"))
+	if len(api.createdPosts) != 1 || len(api.createdPosts[0].Attachments()) != 1 {
+		t.Fatalf("hint posts = %#v, want one settings card", api.createdPosts)
+	}
+	p.maybeSendBotDMHint(dmPost("hello again"))
+	if len(api.createdPosts) != 1 {
+		t.Fatalf("second hint within cooldown created a post: %#v", api.createdPosts)
+	}
+
+	// Explicit intents bypass the cooldown and apply immediately.
+	p.maybeSendBotDMHint(dmPost("disable"))
+	if got := string(api.kv[settings.PreferenceKeyPrefix+"author-id"]); got != "false" {
+		t.Fatalf("stored preference after DM disable = %q, want false", got)
+	}
+	if last := api.createdPosts[len(api.createdPosts)-1]; last.Message != currentMessages().notificationsDisabled {
+		t.Fatalf("disable reply = %q, want %q", last.Message, currentMessages().notificationsDisabled)
+	}
+
+	p.maybeSendBotDMHint(dmPost("Включить уведомления"))
+	if got := string(api.kv[settings.PreferenceKeyPrefix+"author-id"]); got != "true" {
+		t.Fatalf("stored preference after DM enable = %q, want true", got)
+	}
+	if last := api.createdPosts[len(api.createdPosts)-1]; last.Message != currentMessages().notificationsEnabled {
+		t.Fatalf("enable reply = %q, want %q", last.Message, currentMessages().notificationsEnabled)
+	}
+
+	p.maybeSendBotDMHint(dmPost("help"))
+	if last := api.createdPosts[len(api.createdPosts)-1]; last.Message != currentMessages().commandHelp {
+		t.Fatalf("help reply = %q, want command help", last.Message)
+	}
+}
+
 func executeReactionCommand(t *testing.T, p *Plugin, command string) *model.CommandResponse {
 	t.Helper()
 	resp, appErr := p.ExecuteCommand(nil, &model.CommandArgs{UserId: "author-id", Command: command})
