@@ -3,6 +3,7 @@ package notifications
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/mattermost/mattermost/server/public/model"
 )
@@ -59,21 +60,35 @@ func (m *Manager) reactionNotificationPost(sourcePost *model.Post, message, perm
 	if directChannel == nil || directChannel.Id == "" {
 		return nil, errors.New("direct channel has no id")
 	}
-	post := &model.Post{ChannelId: directChannel.Id, UserId: m.deps.BotID, Message: message}
 	text := m.localizedTextFor(sourcePost.UserId)
-	footer := text.SourcePost
-	if sourcePost.RootId != "" {
-		footer = text.ThreadReply
+
+	// The "go to post" link lives in the message body (new line), not in the
+	// attachment title: attachment TitleLinks always open in a new tab,
+	// while a body markdown link is handled by the client like any other
+	// link in the conversation the user is leaving anyway.
+	fullMessage := message
+	if permalink != "" {
+		fullMessage = fmt.Sprintf("%s\n\n[%s](%s)", message, text.GoToPost, permalink)
 	}
+	post := &model.Post{ChannelId: directChannel.Id, UserId: m.deps.BotID, Message: fullMessage}
+
+	// Show the preview and its footer label only together: when the preview
+	// is suppressed (DMs/groups, or an empty source post) a bare
+	// "Source post" footer would be noise.
 	preview := ""
-	if includePreview {
+	footer := ""
+	if includePreview && strings.TrimSpace(sourcePost.Message) != "" {
 		preview = truncatePreview(sourcePost.Message)
+		footer = text.SourcePost
+		if sourcePost.RootId != "" {
+			footer = text.ThreadReply
+		}
 	}
 	model.ParseMessageAttachment(post, []*model.MessageAttachment{{
-		Fallback:   message,
+		Fallback:   fullMessage,
 		AuthorName: sourceAuthor.GetDisplayName(model.ShowNicknameFullName),
 		AuthorIcon: fmt.Sprintf("%s/api/v4/users/%s/image", m.deps.SiteURL, sourceAuthor.Id),
-		Title:      text.GoToPost, TitleLink: permalink, Text: preview, Footer: footer,
+		Text:       preview, Footer: footer,
 		Timestamp: sourcePost.CreateAt / 1000,
 		Actions:   m.deps.NotificationActions(sourcePost.UserId, sourcePost.Id, false),
 	}})

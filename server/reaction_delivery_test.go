@@ -65,7 +65,7 @@ func TestNotifyReactionSendsMentionAndPermalinkWhenEnabled(t *testing.T) {
 	if createdPost.ChannelId != "dm-id" || createdPost.UserId != "bot-id" {
 		t.Fatalf("unexpected notification destination: %#v", createdPost)
 	}
-	wantMessage := fmt.Sprintf(currentMessages().singleReaction, "alice", "fire")
+	wantMessage := notificationMessage(fmt.Sprintf(currentMessages().singleReaction, "alice", "fire"))
 	if createdPost.Message != wantMessage {
 		t.Fatalf("message = %q, want %q", createdPost.Message, wantMessage)
 	}
@@ -74,11 +74,10 @@ func TestNotifyReactionSendsMentionAndPermalinkWhenEnabled(t *testing.T) {
 		t.Fatalf("attachments = %d, want 1", len(attachments))
 	}
 	attachment := attachments[0]
-	wantPermalink := testSiteURL + "/_redirect/pl/" + testPostID
 	if attachment.AuthorName != "Владислав Пейтер" || attachment.AuthorIcon != testSiteURL+"/api/v4/users/author-id/image" {
 		t.Fatalf("unexpected attachment author: %#v", attachment)
 	}
-	if attachment.Title != currentMessages().goToPost || attachment.TitleLink != wantPermalink || attachment.Text != "Исходное сообщение" || attachment.Footer != currentMessages().sourcePost {
+	if attachment.Title != "" || attachment.TitleLink != "" || attachment.Text != "Исходное сообщение" || attachment.Footer != currentMessages().sourcePost {
 		t.Fatalf("unexpected source post context: %#v", attachment)
 	}
 	assertOpenSettingsButton(t, createdPost)
@@ -99,7 +98,7 @@ func TestNotifyReactionGroupsUniqueReactionsFromOneUser(t *testing.T) {
 	}
 
 	post := waitForPost(t, api.postCreated)
-	want := fmt.Sprintf(currentMessages().sameUserReactions, "alice", ":fire: :heart:")
+	want := notificationMessage(fmt.Sprintf(currentMessages().sameUserReactions, "alice", ":fire: :heart:"))
 	if post.Message != want {
 		t.Fatalf("message = %q, want %q", post.Message, want)
 	}
@@ -121,7 +120,7 @@ func TestRemovedReactionIsExcludedFromSummary(t *testing.T) {
 	p.ReactionHasBeenRemoved(nil, &model.Reaction{PostId: testPostID, UserId: "reactor-id", EmojiName: "heart"})
 
 	post := waitForPost(t, api.postCreated)
-	want := fmt.Sprintf(currentMessages().singleReaction, "alice", "fire")
+	want := notificationMessage(fmt.Sprintf(currentMessages().singleReaction, "alice", "fire"))
 	if post.Message != want {
 		t.Fatalf("message = %q, want %q", post.Message, want)
 	}
@@ -179,7 +178,7 @@ func TestRemovedReactionDuringSummaryPreparationIsExcluded(t *testing.T) {
 	close(api.continueDirectChannel)
 
 	post := waitForPost(t, api.postCreated)
-	want := fmt.Sprintf(currentMessages().singleReaction, "alice", "fire")
+	want := notificationMessage(fmt.Sprintf(currentMessages().singleReaction, "alice", "fire"))
 	if post.Message != want {
 		t.Fatalf("message = %q, want %q", post.Message, want)
 	}

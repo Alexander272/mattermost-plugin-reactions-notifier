@@ -69,7 +69,7 @@ func TestUnconfirmedReactionDoesNotBlockMaximumWait(t *testing.T) {
 	p.reactionManagerSnapshot().Confirm(confirmedReservation, "author-id")
 
 	post := waitForPost(t, api.postCreated)
-	want := fmt.Sprintf(currentMessages().singleReaction, "alice", "fire")
+	want := notificationMessage(fmt.Sprintf(currentMessages().singleReaction, "alice", "fire"))
 	if post.Message != want {
 		t.Fatalf("message = %q, want %q", post.Message, want)
 	}

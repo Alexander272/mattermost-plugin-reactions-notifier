@@ -9,7 +9,8 @@ import (
 )
 
 // reactionBatchMessage renders the notification text without a raw
-// permalink: the link is carried by the attachment title ("go to post").
+// permalink: the "go to post" link is appended to the message body in
+// reactionNotificationPost.
 func (m *Manager) reactionBatchMessage(reactions []pendingReaction, authorID string) (string, error) {
 	text := m.localizedTextFor(authorID)
 	userIDs := make(map[string]struct{})

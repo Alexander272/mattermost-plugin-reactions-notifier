@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -15,6 +16,12 @@ const (
 	testSiteURL = "https://chat.example.com"
 	testPostID  = "83p9qdr4r3bn9e95c75bh58fke"
 )
+
+// notificationMessage appends the "go to post" body link expected at the
+// end of a reaction notification message.
+func notificationMessage(base string) string {
+	return fmt.Sprintf("%s\n\n[%s](%s/_redirect/pl/%s)", base, currentMessages().goToPost, testSiteURL, testPostID)
+}
 
 func assertSettingsButton(t *testing.T, post *model.Post, wantName string, wantEnabled, wantUpdateControl bool) {
 	t.Helper()
