@@ -2,6 +2,7 @@ package settings
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
@@ -48,6 +49,20 @@ func (m *Manager) settingsActions(text Text, enabled bool, presence string, paus
 	if filterMode == EmojiFilterSignal {
 		filterName, filterStyle, filterNext = text.FilterAllButton, "primary", EmojiFilterAll
 	}
+	filterTooltip := text.SignalEmojis
+	if filterTooltip == "" {
+		filterTooltip = DefaultSignalEmojis
+	}
+	// Convert text emoji names to actual Unicode emoji for the tooltip.
+	// Mattermost renders plain Unicode emoji in tooltips; it does NOT render
+	// shortcodes like ":fire:" as images.
+	filterTooltip = strings.ReplaceAll(filterTooltip, "eyes", "👀")
+	filterTooltip = strings.ReplaceAll(filterTooltip, "white_check_mark", "✅")
+	filterTooltip = strings.ReplaceAll(filterTooltip, "heavy_check_mark", "✔️")
+	filterTooltip = strings.ReplaceAll(filterTooltip, "question", "❓")
+	filterTooltip = strings.ReplaceAll(filterTooltip, "exclamation", "❗")
+	filterTooltip = strings.ReplaceAll(filterTooltip, "fire", "🔥")
+	filterTooltip = strings.ReplaceAll(filterTooltip, "rocket", "🚀")
 
 	mode := presenceButtonName(text, presence)
 	return []*model.PostAction{
@@ -57,7 +72,7 @@ func (m *Manager) settingsActions(text Text, enabled bool, presence string, paus
 			Integration: &model.PostActionIntegration{URL: m.actionURL(), Context: map[string]any{"action": "presence_mode", "mode": mode.next, "update_control": true}}},
 		{Id: "pauseToggle", Type: model.PostActionTypeButton, Name: pauseName, Style: pauseStyle,
 			Integration: &model.PostActionIntegration{URL: m.actionURL(), Context: pauseContext}},
-		{Id: "emojiFilterToggle", Type: model.PostActionTypeButton, Name: filterName, Style: filterStyle,
+		{Id: "emojiFilterToggle", Type: model.PostActionTypeButton, Name: filterName, Style: filterStyle, Tooltip: filterTooltip,
 			Integration: &model.PostActionIntegration{URL: m.actionURL(), Context: map[string]any{"action": "emoji_filter", "mode": filterNext, "update_control": true}}},
 	}
 }

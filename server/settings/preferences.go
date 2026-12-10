@@ -149,7 +149,7 @@ func (m *Manager) signalEmojiSet() map[string]bool {
 		list = m.deps.SignalEmojis()
 	}
 	if strings.TrimSpace(list) == "" {
-		list = defaultSignalEmojis
+		list = DefaultSignalEmojis
 	}
 	set := make(map[string]bool)
 	for _, name := range strings.Split(list, ",") {

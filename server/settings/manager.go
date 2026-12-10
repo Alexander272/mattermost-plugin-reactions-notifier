@@ -38,3 +38,10 @@ func (m *Manager) defaultEnabled() bool {
 func (m *Manager) onboardingEnabled() bool {
 	return m.deps.SendOnboarding != nil && m.deps.SendOnboarding()
 }
+
+func (m *Manager) signalEmojis() string {
+	if m.deps.SignalEmojis != nil {
+		return m.deps.SignalEmojis()
+	}
+	return ""
+}

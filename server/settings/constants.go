@@ -2,7 +2,7 @@ package settings
 
 import "time"
 
-const defaultSignalEmojis = "eyes,white_check_mark,heavy_check_mark,question,exclamation,fire,rocket"
+const DefaultSignalEmojis = "eyes,white_check_mark,heavy_check_mark,question,exclamation,fire,rocket"
 
 const (
 	NotificationSettingsPath = "/api/v1/notifications"

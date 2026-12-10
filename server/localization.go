@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/sechexx/mattermost-plugin-reactions-notifier/server/settings"
 )
 
 var buildLanguage = "ru"
@@ -68,6 +70,7 @@ type messages struct {
 	durationMinutes       string
 	durationHours         string
 	durationDays          string
+	signalEmojis          string
 }
 
 func currentMessages() messages {
@@ -171,6 +174,7 @@ func messagesFor(language string) messages {
 			durationMinutes:      "%d min",
 			durationHours:        "%d h",
 			durationDays:         "%d d",
+			signalEmojis:         settings.DefaultSignalEmojis,
 		}
 	}
 
@@ -242,6 +246,7 @@ func messagesFor(language string) messages {
 		durationMinutes:      "%d мин",
 		durationHours:        "%d ч",
 		durationDays:         "%d дн.",
+		signalEmojis:         settings.DefaultSignalEmojis,
 	}
 }
 

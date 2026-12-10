@@ -72,6 +72,7 @@ type Text struct {
 	PresenceAwayOnlyState string
 	FilterSignalState     string
 	FilterAllState        string
+	SignalEmojis          string
 	PausedStatusFormat    string
 	FilterSignalSet       string
 	NotificationsDisabled string

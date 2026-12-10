@@ -187,6 +187,7 @@ func settingsTextFromMessages(m messages) settings.Text {
 		AdminStatsError: m.adminStatsError, AdminEnabledHeader: m.adminEnabledHeader,
 		AdminEmptyList: m.adminEmptyList, AdminContinue: m.adminContinue,
 		DurationMinutes: m.durationMinutes, DurationHours: m.durationHours, DurationDays: m.durationDays,
+		SignalEmojis: m.signalEmojis,
 	}
 }
 
