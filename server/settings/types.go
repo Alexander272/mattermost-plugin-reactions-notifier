@@ -46,6 +46,7 @@ type Dependencies struct {
 	CollapsedThreadsDisabled func() bool
 	NewMutex                 func(name string) (CancellableMutex, error)
 	Text                     func() Text
+	TextForUser              func(userID string) Text
 	LogError                 func(message string, keyValuePairs ...any)
 }
 

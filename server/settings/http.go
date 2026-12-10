@@ -75,7 +75,7 @@ func (m *Manager) handleNotificationSettings(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	text := m.text()
+	text := m.textFor(userID)
 	response := &model.PostActionIntegrationResponse{}
 	switch action {
 	case "", "enabled":

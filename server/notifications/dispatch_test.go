@@ -50,7 +50,7 @@ func newClaimTestManager(t *testing.T, api API) *Manager {
 		ThreadAllows:               func(string, *model.Post) (bool, error) { return true, nil },
 		SourceChannelType:          func(string) model.ChannelType { return model.ChannelTypeOpen },
 		IncludeMessagePreview:      func() bool { return false },
-		NotificationActions:        func(bool, string, bool) []*model.PostAction { return nil },
+		NotificationActions:        func(string, bool, string, bool) []*model.PostAction { return nil },
 		LocalizedText:              func() Text { return Text{} },
 	})
 	if err != nil {

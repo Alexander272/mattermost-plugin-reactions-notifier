@@ -10,8 +10,8 @@ import (
 
 // reactionBatchMessage renders the notification text without a raw
 // permalink: the link is carried by the attachment title ("go to post").
-func (m *Manager) reactionBatchMessage(reactions []pendingReaction) (string, error) {
-	text := m.deps.LocalizedText()
+func (m *Manager) reactionBatchMessage(reactions []pendingReaction, authorID string) (string, error) {
+	text := m.localizedTextFor(authorID)
 	userIDs := make(map[string]struct{})
 	for _, reaction := range reactions {
 		userIDs[reaction.UserID] = struct{}{}

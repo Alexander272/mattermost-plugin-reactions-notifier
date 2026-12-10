@@ -143,7 +143,7 @@ func TestMutePostButtonTogglesPostNotifications(t *testing.T) {
 	settingsManager := settingsManagerForTest(t, p)
 	model.ParseMessageAttachment(controlPost, []*model.MessageAttachment{{
 		Text:    "source text",
-		Actions: settingsManager.ReactionNotificationActions(true, "source-post-1", false),
+		Actions: settingsManager.ReactionNotificationActions("author-id", true, "source-post-1", false),
 	}})
 
 	code, response := doPostAction(t, p, map[string]any{"action": "mute_post", "post_id": "source-post-1"})

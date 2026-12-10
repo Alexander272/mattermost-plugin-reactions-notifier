@@ -105,6 +105,15 @@ func (p *Plugin) notifyReaction(reaction *model.Reaction) error {
 	return nil
 }
 
+func notificationsTextFromMessages(m messages) notifications.Text {
+	return notifications.Text{
+		Language: m.language, SingleReaction: m.singleReaction, SameUserReactions: m.sameUserReactions,
+		MultipleReactions: m.multipleReactions, SingularUserVerb: m.singularUserVerb,
+		PluralUserVerb: m.pluralUserVerb, UserForms: m.userForms, ReactionForms: m.reactionForms,
+		SourcePost: m.sourcePost, ThreadReply: m.threadReply, GoToPost: m.goToPost, More: m.more,
+	}
+}
+
 func (p *Plugin) notificationDependencies() notifications.Dependencies {
 	return p.notificationDependenciesFor(p.settingsManagerSnapshot())
 }
@@ -122,14 +131,9 @@ func (p *Plugin) notificationDependenciesFor(settingsManager *settings.Manager) 
 		SourceChannelType:          p.sourceChannelType,
 		IncludeMessagePreview:      func() bool { return p.getPluginSettings().IncludeMessagePreview },
 		NotificationActions:        settingsManager.ReactionNotificationActions,
-		LocalizedText: func() notifications.Text {
-			m := currentMessages()
-			return notifications.Text{
-				Language: m.language, SingleReaction: m.singleReaction, SameUserReactions: m.sameUserReactions,
-				MultipleReactions: m.multipleReactions, SingularUserVerb: m.singularUserVerb,
-				PluralUserVerb: m.pluralUserVerb, UserForms: m.userForms, ReactionForms: m.reactionForms,
-				SourcePost: m.sourcePost, ThreadReply: m.threadReply, GoToPost: m.goToPost, More: m.more,
-			}
+		LocalizedText:              func() notifications.Text { return notificationsTextFromMessages(currentMessages()) },
+		LocalizedTextForUser: func(userID string) notifications.Text {
+			return notificationsTextFromMessages(p.messagesForUser(userID))
 		},
 		LogError: func(message string, keyValuePairs ...any) {
 			if p.API != nil {

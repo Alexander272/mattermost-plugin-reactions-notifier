@@ -18,6 +18,13 @@ func (m *Manager) text() Text {
 	return m.deps.Text()
 }
 
+func (m *Manager) textFor(userID string) Text {
+	if m.deps.TextForUser != nil {
+		return m.deps.TextForUser(userID)
+	}
+	return m.text()
+}
+
 func (m *Manager) logError(message string, keyValuePairs ...any) {
 	if m.deps.LogError != nil {
 		m.deps.LogError(message, keyValuePairs...)

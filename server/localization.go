@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -70,6 +71,33 @@ type messages struct {
 
 func currentMessages() messages {
 	return messagesFor(buildLanguage)
+}
+
+// messagesForUserLocale maps a Mattermost user locale to a supported
+// language; unsupported locales fall back to the build language.
+func messagesForUserLocale(locale string) messages {
+	switch {
+	case strings.HasPrefix(strings.ToLower(locale), "en"):
+		return messagesFor("en")
+	case strings.HasPrefix(strings.ToLower(locale), "ru"):
+		return messagesFor("ru")
+	default:
+		return currentMessages()
+	}
+}
+
+// messagesForUser resolves localized texts by the user's Mattermost locale,
+// falling back to the build language when the user cannot be loaded.
+func (p *Plugin) messagesForUser(userID string) messages {
+	api := p.effectiveAPI()
+	if api == nil || userID == "" {
+		return currentMessages()
+	}
+	user, appErr := api.GetUser(userID)
+	if appErr != nil || user == nil {
+		return currentMessages()
+	}
+	return messagesForUserLocale(user.Locale)
 }
 
 func messagesFor(language string) messages {

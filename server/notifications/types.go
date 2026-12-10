@@ -59,8 +59,9 @@ type Dependencies struct {
 	ThreadAllows               func(authorID string, sourcePost *model.Post) (bool, error)
 	SourceChannelType          func(channelID string) model.ChannelType
 	IncludeMessagePreview      func() bool
-	NotificationActions        func(currentEnabled bool, sourcePostID string, muted bool) []*model.PostAction
+	NotificationActions        func(userID string, currentEnabled bool, sourcePostID string, muted bool) []*model.PostAction
 	LocalizedText              func() Text
+	LocalizedTextForUser       func(userID string) Text
 	LogError                   func(message string, keyValuePairs ...any)
 }
 

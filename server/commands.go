@@ -36,6 +36,7 @@ func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*mo
 	if settingsManager == nil {
 		return ephemeralCommandResponse(messages.commandUnavailable), nil
 	}
+	messages = p.messagesForUser(args.UserId)
 
 	parts := strings.Fields(args.Command)
 	subcommand := ""
@@ -156,7 +157,7 @@ func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*mo
 // conversation with the bot and replies to the command channel with an
 // ephemeral confirmation.
 func (p *Plugin) showSettingsCard(api mattermostAPI, botID, userID string) *model.CommandResponse {
-	messages := currentMessages()
+	messages := p.messagesForUser(userID)
 	settingsManager := p.settingsManagerSnapshot()
 	if settingsManager == nil {
 		return ephemeralCommandResponse(messages.commandUnavailable)
@@ -177,7 +178,7 @@ func (p *Plugin) showSettingsCard(api mattermostAPI, botID, userID string) *mode
 }
 
 func (p *Plugin) executeStatsCommand(api mattermostAPI, botID string, args *model.CommandArgs) *model.CommandResponse {
-	messages := currentMessages()
+	messages := p.messagesForUser(args.UserId)
 	settingsManager := p.settingsManagerSnapshot()
 	if settingsManager == nil {
 		return ephemeralCommandResponse(messages.adminStatsError)

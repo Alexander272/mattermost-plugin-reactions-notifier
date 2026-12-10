@@ -11,8 +11,7 @@ func (m *Manager) actionURL() string {
 	return "/plugins/" + m.deps.PluginID + NotificationSettingsPath
 }
 
-func (m *Manager) notificationAction(enabled, updateControl bool, postID string) *model.PostAction {
-	text := m.text()
+func (m *Manager) notificationAction(text Text, enabled, updateControl bool, postID string) *model.PostAction {
 	buttonName, buttonStyle := text.DisableButton, "danger"
 	if enabled {
 		buttonName, buttonStyle = text.EnableButton, "primary"
@@ -28,28 +27,27 @@ func (m *Manager) notificationAction(enabled, updateControl bool, postID string)
 	}
 }
 
-func (m *Manager) mutePostAction(postID string) *model.PostAction {
+func (m *Manager) mutePostAction(text Text, postID string) *model.PostAction {
 	return &model.PostAction{
 		Id: "mutePost", Type: model.PostActionTypeButton,
-		Name: m.text().MutePostButton, Style: "secondary",
+		Name: text.MutePostButton, Style: "secondary",
 		Integration: &model.PostActionIntegration{
 			URL: m.actionURL(), Context: map[string]any{"action": "mute_post", "post_id": postID},
 		},
 	}
 }
 
-func (m *Manager) unmutePostAction(postID string) *model.PostAction {
+func (m *Manager) unmutePostAction(text Text, postID string) *model.PostAction {
 	return &model.PostAction{
 		Id: "unmutePost", Type: model.PostActionTypeButton,
-		Name: m.text().UnmutePostButton, Style: "primary",
+		Name: text.UnmutePostButton, Style: "primary",
 		Integration: &model.PostActionIntegration{
 			URL: m.actionURL(), Context: map[string]any{"action": "unmute_post", "post_id": postID},
 		},
 	}
 }
 
-func (m *Manager) settingsActions(enabled bool, presence string, paused bool, filterMode string) []*model.PostAction {
-	text := m.text()
+func (m *Manager) settingsActions(text Text, enabled bool, presence string, paused bool, filterMode string) []*model.PostAction {
 	enabledButtonName, enabledButtonStyle := text.DisableButton, "danger"
 	if !enabled {
 		enabledButtonName, enabledButtonStyle = text.EnableButton, "primary"
@@ -96,7 +94,7 @@ func presenceButtonName(text Text, presence string) presenceButtonMode {
 
 // BuildSettingsPost creates the interactive notification settings card.
 func (m *Manager) BuildSettingsPost(userID string) *model.Post {
-	text := m.text()
+	text := m.textFor(userID)
 	enabled, _ := m.NotificationsEnabled(userID)
 	presence, _ := m.PresenceMode(userID)
 	filterMode, _ := m.EmojiFilterMode(userID)
@@ -129,21 +127,22 @@ func (m *Manager) BuildSettingsPost(userID string) *model.Post {
 	// The card text lives only in Message: repeating it as the attachment
 	// Text/Fallback renders it twice in clients that show both.
 	model.ParseMessageAttachment(post, []*model.MessageAttachment{{
-		Actions: m.settingsActions(enabled, presence, paused, filterMode),
+		Actions: m.settingsActions(text, enabled, presence, paused, filterMode),
 	}})
 	return post
 }
 
 // ReactionNotificationActions creates the enable/disable and mute/unmute buttons.
-func (m *Manager) ReactionNotificationActions(currentEnabled bool, sourcePostID string, muted bool) []*model.PostAction {
-	actions := []*model.PostAction{m.notificationAction(!currentEnabled, false, sourcePostID)}
+func (m *Manager) ReactionNotificationActions(userID string, currentEnabled bool, sourcePostID string, muted bool) []*model.PostAction {
+	text := m.textFor(userID)
+	actions := []*model.PostAction{m.notificationAction(text, !currentEnabled, false, sourcePostID)}
 	if sourcePostID == "" {
 		return actions
 	}
 	if muted {
-		return append(actions, m.unmutePostAction(sourcePostID))
+		return append(actions, m.unmutePostAction(text, sourcePostID))
 	}
-	return append(actions, m.mutePostAction(sourcePostID))
+	return append(actions, m.mutePostAction(text, sourcePostID))
 }
 
 // UpdatedReactionNotification replaces actions on all attachments of a post.
@@ -152,7 +151,7 @@ func (m *Manager) UpdatedReactionNotification(post *model.Post, userID string, e
 	if sourcePostID != "" {
 		muted, _ = m.IsPostMuted(userID, sourcePostID)
 	}
-	actions := m.ReactionNotificationActions(enabled, sourcePostID, muted)
+	actions := m.ReactionNotificationActions(userID, enabled, sourcePostID, muted)
 	update := post.Clone()
 	attachments := post.Attachments()
 	updatedAttachments := make([]*model.MessageAttachment, 0, len(attachments))

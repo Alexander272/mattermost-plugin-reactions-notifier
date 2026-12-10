@@ -58,6 +58,13 @@ func (m *Manager) Close() {
 	m.mu.Unlock()
 	m.sending.Wait()
 }
+func (m *Manager) localizedTextFor(userID string) Text {
+	if m.deps.LocalizedTextForUser != nil {
+		return m.deps.LocalizedTextForUser(userID)
+	}
+	return m.deps.LocalizedText()
+}
+
 func (m *Manager) log(message string, fields ...any) {
 	if m.deps.LogError != nil {
 		m.deps.LogError(message, fields...)

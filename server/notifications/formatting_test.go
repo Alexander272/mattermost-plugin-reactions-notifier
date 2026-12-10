@@ -26,7 +26,7 @@ func TestReactionSummaryIncludesTopFiveEmojiDistribution(t *testing.T) {
 	} {
 		text := formattingTestText(language)
 		manager := newTestManager(text)
-		message, err := manager.reactionBatchMessage(reactions)
+		message, err := manager.reactionBatchMessage(reactions, "author-id")
 		manager.Close()
 		if err != nil {
 			t.Fatalf("reactionBatchMessage(%s) error = %v", language, err)

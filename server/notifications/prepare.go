@@ -37,7 +37,7 @@ func (m *Manager) prepareReactionBatch(snapshot batchSnapshot) (*model.Post, err
 		return nil, nil
 	}
 	permalink := fmt.Sprintf("%s/_redirect/pl/%s", m.deps.SiteURL, snapshot.postID)
-	message, err := m.reactionBatchMessage(snapshot.reactions)
+	message, err := m.reactionBatchMessage(snapshot.reactions, snapshot.authorID)
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +60,7 @@ func (m *Manager) reactionNotificationPost(sourcePost *model.Post, message, perm
 		return nil, errors.New("direct channel has no id")
 	}
 	post := &model.Post{ChannelId: directChannel.Id, UserId: m.deps.BotID, Message: message}
-	text := m.deps.LocalizedText()
+	text := m.localizedTextFor(sourcePost.UserId)
 	footer := text.SourcePost
 	if sourcePost.RootId != "" {
 		footer = text.ThreadReply
@@ -70,11 +70,12 @@ func (m *Manager) reactionNotificationPost(sourcePost *model.Post, message, perm
 		preview = truncatePreview(sourcePost.Message)
 	}
 	model.ParseMessageAttachment(post, []*model.MessageAttachment{{
+		Fallback:   message,
 		AuthorName: sourceAuthor.GetDisplayName(model.ShowNicknameFullName),
 		AuthorIcon: fmt.Sprintf("%s/api/v4/users/%s/image", m.deps.SiteURL, sourceAuthor.Id),
 		Title:      text.GoToPost, TitleLink: permalink, Text: preview, Footer: footer,
 		Timestamp: sourcePost.CreateAt / 1000,
-		Actions:   m.deps.NotificationActions(true, sourcePost.Id, false),
+		Actions:   m.deps.NotificationActions(sourcePost.UserId, true, sourcePost.Id, false),
 	}})
 	return post, nil
 }

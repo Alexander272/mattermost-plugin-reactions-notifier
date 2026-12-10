@@ -158,33 +158,37 @@ func (p *Plugin) settingsDependencies() settings.Dependencies {
 			}
 			return cluster.NewMutex(p.API, name)
 		},
-		Text: func() settings.Text {
-			m := currentMessages()
-			return settings.Text{
-				DisableButton: m.disableButton, EnableButton: m.enableButton,
-				PresenceButtonAway: m.presenceButtonAway, PresenceButtonAlways: m.presenceButtonAlways,
-				PauseButton: m.pauseButton, UnpauseButton: m.unpauseButton,
-				FilterSignalButton: m.filterSignalButton, FilterAllButton: m.filterAllButton,
-				MutePostButton: m.mutePostButton, UnmutePostButton: m.unmutePostButton,
-				SettingsCardText: m.settingsCardText, PausedStatusFormat: m.pausedStatusFormat,
-				StatusFormat: m.commandStatusFormat, StateEnabled: m.stateEnabled, StateDisabled: m.stateDisabled,
-				PresenceAlwaysState: m.presenceAlways, PresenceAwayOnlyState: m.presenceAwayOnly,
-				FilterSignalState: m.filterSignalState, FilterAllState: m.filterAllState,
-				FilterSignalSet: m.filterSignalSet, NotificationsDisabled: m.notificationsDisabled,
-				NotificationsEnabled: m.notificationsEnabled, PresenceAwaySet: m.presenceAwaySet,
-				PresenceAlwaysSet: m.presenceAlwaysSet, PauseCleared: m.pauseCleared,
-				PauseSetFormat: m.pauseSetFormat, FilterAllSet: m.filterAllSet,
-				PostMuted: m.postMuted, PostUnmuted: m.postUnmuted,
-				AdminStatsError: m.adminStatsError, AdminEnabledHeader: m.adminEnabledHeader,
-				AdminEmptyList: m.adminEmptyList, AdminContinue: m.adminContinue,
-				DurationMinutes: m.durationMinutes, DurationHours: m.durationHours, DurationDays: m.durationDays,
-			}
+		Text: func() settings.Text { return settingsTextFromMessages(currentMessages()) },
+		TextForUser: func(userID string) settings.Text {
+			return settingsTextFromMessages(p.messagesForUser(userID))
 		},
 		LogError: func(message string, keyValuePairs ...any) {
 			if p.API != nil {
 				p.API.LogError(message, keyValuePairs...)
 			}
 		},
+	}
+}
+
+func settingsTextFromMessages(m messages) settings.Text {
+	return settings.Text{
+		DisableButton: m.disableButton, EnableButton: m.enableButton,
+		PresenceButtonAway: m.presenceButtonAway, PresenceButtonAlways: m.presenceButtonAlways,
+		PauseButton: m.pauseButton, UnpauseButton: m.unpauseButton,
+		FilterSignalButton: m.filterSignalButton, FilterAllButton: m.filterAllButton,
+		MutePostButton: m.mutePostButton, UnmutePostButton: m.unmutePostButton,
+		SettingsCardText: m.settingsCardText, PausedStatusFormat: m.pausedStatusFormat,
+		StatusFormat: m.commandStatusFormat, StateEnabled: m.stateEnabled, StateDisabled: m.stateDisabled,
+		PresenceAlwaysState: m.presenceAlways, PresenceAwayOnlyState: m.presenceAwayOnly,
+		FilterSignalState: m.filterSignalState, FilterAllState: m.filterAllState,
+		FilterSignalSet: m.filterSignalSet, NotificationsDisabled: m.notificationsDisabled,
+		NotificationsEnabled: m.notificationsEnabled, PresenceAwaySet: m.presenceAwaySet,
+		PresenceAlwaysSet: m.presenceAlwaysSet, PauseCleared: m.pauseCleared,
+		PauseSetFormat: m.pauseSetFormat, FilterAllSet: m.filterAllSet,
+		PostMuted: m.postMuted, PostUnmuted: m.postUnmuted,
+		AdminStatsError: m.adminStatsError, AdminEnabledHeader: m.adminEnabledHeader,
+		AdminEmptyList: m.adminEmptyList, AdminContinue: m.adminContinue,
+		DurationMinutes: m.durationMinutes, DurationHours: m.durationHours, DurationDays: m.durationDays,
 	}
 }
 

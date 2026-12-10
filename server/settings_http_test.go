@@ -78,7 +78,7 @@ func TestReactionNotificationButtonPreservesPostAndChangesToEnable(t *testing.T)
 	if err := p.ensureSettingsManager(); err != nil {
 		t.Fatalf("ensureSettingsManager() error = %v", err)
 	}
-	actions := p.settingsManagerSnapshot().ReactionNotificationActions(false, "", false)
+	actions := p.settingsManagerSnapshot().ReactionNotificationActions("author-id", false, "", false)
 	model.ParseMessageAttachment(notificationPost, []*model.MessageAttachment{{
 		Text:    "Исходное сообщение",
 		Actions: []*model.PostAction{actions[0]},
