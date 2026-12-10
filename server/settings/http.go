@@ -95,7 +95,7 @@ func (m *Manager) handleNotificationSettings(w http.ResponseWriter, r *http.Requ
 		if updateControl {
 			response.Update = m.BuildSettingsPost(userID)
 		} else {
-			response.Update = m.UpdatedReactionNotification(controlPost, userID, enabled, sourcePostID)
+			response.Update = m.UpdatedReactionNotification(controlPost, userID, sourcePostID)
 		}
 	case "presence_mode":
 		mode, ok := request.Context["mode"].(string)
@@ -166,8 +166,7 @@ func (m *Manager) handleNotificationSettings(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		response.EphemeralText = text.PostMuted
-		currentlyEnabled, _ := m.NotificationsEnabled(userID)
-		response.Update = m.UpdatedReactionNotification(controlPost, userID, currentlyEnabled, sourcePostID)
+		response.Update = m.UpdatedReactionNotification(controlPost, userID, sourcePostID)
 	case "unmute_post":
 		if sourcePostID == "" {
 			http.Error(w, "invalid post_id", http.StatusBadRequest)
@@ -178,8 +177,17 @@ func (m *Manager) handleNotificationSettings(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		response.EphemeralText = text.PostUnmuted
-		currentlyEnabled, _ := m.NotificationsEnabled(userID)
-		response.Update = m.UpdatedReactionNotification(controlPost, userID, currentlyEnabled, sourcePostID)
+		response.Update = m.UpdatedReactionNotification(controlPost, userID, sourcePostID)
+	case "open_settings":
+		// Send the full settings card as a new post in the same DM channel
+		// instead of replacing the notification the user clicked on.
+		card := m.BuildSettingsPost(userID)
+		card.ChannelId = request.ChannelId
+		if _, appErr := m.deps.API.CreatePost(card); appErr != nil {
+			http.Error(w, "failed to send settings card", http.StatusInternalServerError)
+			return
+		}
+		response.EphemeralText = text.SettingsCardSent
 	default:
 		http.Error(w, "unknown action", http.StatusBadRequest)
 		return

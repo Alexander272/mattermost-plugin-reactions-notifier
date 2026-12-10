@@ -75,7 +75,7 @@ func (m *Manager) reactionNotificationPost(sourcePost *model.Post, message, perm
 		AuthorIcon: fmt.Sprintf("%s/api/v4/users/%s/image", m.deps.SiteURL, sourceAuthor.Id),
 		Title:      text.GoToPost, TitleLink: permalink, Text: preview, Footer: footer,
 		Timestamp: sourcePost.CreateAt / 1000,
-		Actions:   m.deps.NotificationActions(sourcePost.UserId, true, sourcePost.Id, false),
+		Actions:   m.deps.NotificationActions(sourcePost.UserId, sourcePost.Id, false),
 	}})
 	return post, nil
 }

@@ -144,16 +144,16 @@ func TestBotDMIntentsAndHintCooldown(t *testing.T) {
 	if got := string(api.kv[settings.PreferenceKeyPrefix+"author-id"]); got != "false" {
 		t.Fatalf("stored preference after DM disable = %q, want false", got)
 	}
-	if last := api.createdPosts[len(api.createdPosts)-1]; last.Message != currentMessages().notificationsDisabled {
-		t.Fatalf("disable reply = %q, want %q", last.Message, currentMessages().notificationsDisabled)
+	if last := api.createdPosts[len(api.createdPosts)-1]; !strings.Contains(last.Message, currentMessages().stateDisabled) || len(last.Attachments()) != 1 {
+		t.Fatalf("disable reply = %q, want settings card showing disabled state", last.Message)
 	}
 
 	p.maybeSendBotDMHint(dmPost("Включить уведомления"))
 	if got := string(api.kv[settings.PreferenceKeyPrefix+"author-id"]); got != "true" {
 		t.Fatalf("stored preference after DM enable = %q, want true", got)
 	}
-	if last := api.createdPosts[len(api.createdPosts)-1]; last.Message != currentMessages().notificationsEnabled {
-		t.Fatalf("enable reply = %q, want %q", last.Message, currentMessages().notificationsEnabled)
+	if last := api.createdPosts[len(api.createdPosts)-1]; !strings.Contains(last.Message, currentMessages().stateEnabled) || len(last.Attachments()) != 1 {
+		t.Fatalf("enable reply = %q, want settings card showing enabled state", last.Message)
 	}
 
 	p.maybeSendBotDMHint(dmPost("help"))

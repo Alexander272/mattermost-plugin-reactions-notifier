@@ -19,6 +19,7 @@ type messages struct {
 	adminContinue         string
 	disableButton         string
 	enableButton          string
+	settingsButton        string
 	singleReaction        string
 	sameUserReactions     string
 	multipleReactions     string
@@ -113,6 +114,7 @@ func messagesFor(language string) messages {
 			adminContinue:         "List continued:",
 			disableButton:         "Disable notifications",
 			enableButton:          "Enable notifications",
+			settingsButton:        "Settings",
 			singleReaction:        "@%s reacted with :%s: to your post",
 			sameUserReactions:     "@%s reacted with %s to your post",
 			multipleReactions:     "%d %s %s %d %s to your post: %s",
@@ -147,7 +149,7 @@ func messagesFor(language string) messages {
 			presenceAwaySet:      "Notifications will be sent only when your status is away, do-not-disturb or offline.",
 			presenceButtonAway:   "Only when away",
 			presenceButtonAlways: "Notify always",
-			settingsCardText:     "When enabled, I'll send you a direct message when someone reacts to your posts. Use the buttons below or the `/reactions` command to change this anytime.",
+			settingsCardText:     "When enabled, I'll send you a direct message when someone reacts to your posts. Changes apply immediately when you press the buttons below.\n\n_/reactions help lists all commands._",
 			commandSettingsSent:  "The settings card was sent to your direct conversation with the Reactions bot.",
 			pauseButton:          "Pause for 2 hours",
 			unpauseButton:        "Resume notifications",
@@ -183,6 +185,7 @@ func messagesFor(language string) messages {
 		adminContinue:         "Продолжение списка:",
 		disableButton:         "Выключить уведомления",
 		enableButton:          "Включить уведомления",
+		settingsButton:        "Настройки",
 		singleReaction:        "@%s поставил реакцию :%s: на ваше сообщение",
 		sameUserReactions:     "@%s поставил реакции %s на ваше сообщение",
 		multipleReactions:     "%d %s %s %d %s на ваше сообщение: %s",
@@ -217,7 +220,7 @@ func messagesFor(language string) messages {
 		presenceAwaySet:      "Уведомления будут приходить только когда ваш статус — «нет на месте», «не беспокоить» или «не в сети».",
 		presenceButtonAway:   "Только когда меня нет онлайн",
 		presenceButtonAlways: "Уведомлять всегда",
-		settingsCardText:     "Когда уведомления включены, я буду писать вам в личные сообщения, когда кто-то отреагирует на ваши сообщения. Кнопки ниже или команда `/reactions` позволяют изменить это в любой момент.",
+		settingsCardText:     "Когда уведомления включены, я буду писать вам в личные сообщения, когда кто-то отреагирует на ваши сообщения. Все изменения применяются сразу после нажатия кнопок ниже.\n\n_/reactions help — все команды._",
 		commandSettingsSent:  "Карточка настроек отправлена вам в личные сообщения с ботом Reactions.",
 		pauseButton:          "Пауза на 2 часа",
 		unpauseButton:        "Возобновить уведомления",

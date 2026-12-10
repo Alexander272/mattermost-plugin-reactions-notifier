@@ -231,6 +231,16 @@ func (p *Plugin) sendBotDMReply(api mattermostAPI, botID, channelID, userID, tex
 	}
 }
 
+// sendBotDMSettingsCard posts a fresh settings card into the DM. Its status
+// line confirms the just-applied change and the buttons allow undoing it.
+func (p *Plugin) sendBotDMSettingsCard(api mattermostAPI, settingsManager *settings.Manager, post *model.Post) {
+	postMsg := settingsManager.BuildSettingsPost(post.UserId)
+	postMsg.ChannelId = post.ChannelId
+	if _, appErr := api.CreatePost(postMsg); appErr != nil && p.API != nil {
+		p.API.LogError("Failed to send bot settings card", "user_id", post.UserId, "error", appErr.Error())
+	}
+}
+
 // maybeSendBotDMHint replies to direct messages sent to the bot. Obvious
 // one-word intents are applied directly with a short reply; anything else
 // gets the interactive settings card at most once per botDMHintCooldown
@@ -260,7 +270,7 @@ func (p *Plugin) maybeSendBotDMHint(post *model.Post) {
 			}
 			return
 		}
-		p.sendBotDMReply(api, botID, post.ChannelId, post.UserId, messages.notificationsEnabled)
+		p.sendBotDMSettingsCard(api, settingsManager, post)
 		return
 	case botDMIntentDisable:
 		if err := settingsManager.SetNotificationsEnabled(post.UserId, false); err != nil {
@@ -269,7 +279,7 @@ func (p *Plugin) maybeSendBotDMHint(post *model.Post) {
 			}
 			return
 		}
-		p.sendBotDMReply(api, botID, post.ChannelId, post.UserId, messages.notificationsDisabled)
+		p.sendBotDMSettingsCard(api, settingsManager, post)
 		return
 	case botDMIntentHelp:
 		p.sendBotDMReply(api, botID, post.ChannelId, post.UserId, messages.commandHelp)
@@ -291,9 +301,5 @@ func (p *Plugin) maybeSendBotDMHint(post *model.Post) {
 
 	// The caller verified this is a direct conversation with the bot, so
 	// reply there with the interactive settings card.
-	postMsg := settingsManager.BuildSettingsPost(post.UserId)
-	postMsg.ChannelId = post.ChannelId
-	if _, appErr := api.CreatePost(postMsg); appErr != nil && p.API != nil {
-		p.API.LogError("Failed to send bot settings card", "user_id", post.UserId, "error", appErr.Error())
-	}
+	p.sendBotDMSettingsCard(api, settingsManager, post)
 }

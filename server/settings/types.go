@@ -54,6 +54,8 @@ type Dependencies struct {
 type Text struct {
 	DisableButton         string
 	EnableButton          string
+	SettingsButton        string
+	SettingsCardSent      string
 	PresenceButtonAway    string
 	PresenceButtonAlways  string
 	PauseButton           string

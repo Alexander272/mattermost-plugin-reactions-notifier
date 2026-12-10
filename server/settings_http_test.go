@@ -60,7 +60,7 @@ func TestNotificationSettingsButton(t *testing.T) {
 	}
 }
 
-func TestReactionNotificationButtonPreservesPostAndChangesToEnable(t *testing.T) {
+func TestReactionNotificationSettingsButtonSendsCardAndPreservesNotification(t *testing.T) {
 	t.Parallel()
 
 	notificationPost := &model.Post{
@@ -78,12 +78,12 @@ func TestReactionNotificationButtonPreservesPostAndChangesToEnable(t *testing.T)
 	if err := p.ensureSettingsManager(); err != nil {
 		t.Fatalf("ensureSettingsManager() error = %v", err)
 	}
-	actions := p.settingsManagerSnapshot().ReactionNotificationActions("author-id", false, "", false)
+	actions := p.settingsManagerSnapshot().ReactionNotificationActions("author-id", "", false)
 	model.ParseMessageAttachment(notificationPost, []*model.MessageAttachment{{
 		Text:    "Исходное сообщение",
 		Actions: []*model.PostAction{actions[0]},
 	}})
-	body := []byte(`{"user_id":"author-id","post_id":"notification-id","channel_id":"dm-id","context":{"enabled":false,"update_control":false}}`)
+	body := []byte(`{"user_id":"author-id","post_id":"notification-id","channel_id":"dm-id","context":{"action":"open_settings"}}`)
 	r := httptest.NewRequest(http.MethodPost, settings.NotificationSettingsPath, bytes.NewReader(body))
 	r.Header.Set("Mattermost-User-Id", "author-id")
 	w := httptest.NewRecorder()
@@ -93,20 +93,29 @@ func TestReactionNotificationButtonPreservesPostAndChangesToEnable(t *testing.T)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d; body = %s", w.Code, http.StatusOK, w.Body.String())
 	}
-	if got := string(api.kv[settings.PreferenceKeyPrefix+"author-id"]); got != "false" {
-		t.Fatalf("stored preference = %q, want false", got)
+	// Opening settings must not change the preference or replace the
+	// notification post; a fresh settings card is sent instead.
+	if got := string(api.kv[settings.PreferenceKeyPrefix+"author-id"]); got != "true" {
+		t.Fatalf("stored preference = %q, want unchanged true", got)
 	}
 	var response model.PostActionIntegrationResponse
 	if err := json.NewDecoder(w.Body).Decode(&response); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
-	if response.Update == nil || response.Update.Message != notificationPost.Message {
-		t.Fatalf("reaction notification content was not preserved: %#v", response.Update)
+	if response.Update != nil {
+		t.Fatalf("open_settings replaced the notification post: %#v", response.Update)
 	}
-	if attachments := response.Update.Attachments(); len(attachments) != 1 || attachments[0].Text != "Исходное сообщение" {
-		t.Fatalf("reaction context was not preserved: %#v", attachments)
+	if response.EphemeralText != currentMessages().commandSettingsSent {
+		t.Fatalf("ephemeral = %q, want settings card sent confirmation", response.EphemeralText)
 	}
-	assertSettingsButton(t, response.Update, currentMessages().enableButton, true, false)
+	if len(api.createdPosts) != 1 {
+		t.Fatalf("created posts = %d, want one settings card", len(api.createdPosts))
+	}
+	card := api.createdPosts[0]
+	if card.ChannelId != "dm-id" || len(card.Attachments()) != 1 || len(card.Attachments()[0].Actions) != 4 {
+		t.Fatalf("sent settings card = %#v, want card in dm-id with four actions", card)
+	}
+	assertSettingsButton(t, card, currentMessages().disableButton, false, true)
 }
 
 func TestNotificationSettingsRejectsAnotherUser(t *testing.T) {

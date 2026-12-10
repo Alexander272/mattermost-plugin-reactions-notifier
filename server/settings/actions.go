@@ -11,22 +11,6 @@ func (m *Manager) actionURL() string {
 	return "/plugins/" + m.deps.PluginID + NotificationSettingsPath
 }
 
-func (m *Manager) notificationAction(text Text, enabled, updateControl bool, postID string) *model.PostAction {
-	buttonName, buttonStyle := text.DisableButton, "danger"
-	if enabled {
-		buttonName, buttonStyle = text.EnableButton, "primary"
-	}
-	context := map[string]any{"action": "enabled", "enabled": enabled, "update_control": updateControl}
-	if postID != "" {
-		context["post_id"] = postID
-	}
-	return &model.PostAction{
-		Id: "notificationsToggle", Type: model.PostActionTypeButton,
-		Name: buttonName, Style: buttonStyle,
-		Integration: &model.PostActionIntegration{URL: m.actionURL(), Context: context},
-	}
-}
-
 func (m *Manager) mutePostAction(text Text, postID string) *model.PostAction {
 	return &model.PostAction{
 		Id: "mutePost", Type: model.PostActionTypeButton,
@@ -132,10 +116,22 @@ func (m *Manager) BuildSettingsPost(userID string) *model.Post {
 	return post
 }
 
-// ReactionNotificationActions creates the enable/disable and mute/unmute buttons.
-func (m *Manager) ReactionNotificationActions(userID string, currentEnabled bool, sourcePostID string, muted bool) []*model.PostAction {
+// settingsOpenAction opens the full settings card from a reaction
+// notification. A dedicated button (instead of a one-tap global toggle)
+// protects against accidental disabling on mobile clients.
+func (m *Manager) settingsOpenAction(text Text) *model.PostAction {
+	return &model.PostAction{
+		Id: "openSettings", Type: model.PostActionTypeButton,
+		Name: text.SettingsButton, Style: "primary",
+		Integration: &model.PostActionIntegration{URL: m.actionURL(), Context: map[string]any{"action": "open_settings"}},
+	}
+}
+
+// ReactionNotificationActions creates the settings and mute/unmute buttons
+// shown on reaction notifications.
+func (m *Manager) ReactionNotificationActions(userID string, sourcePostID string, muted bool) []*model.PostAction {
 	text := m.textFor(userID)
-	actions := []*model.PostAction{m.notificationAction(text, !currentEnabled, false, sourcePostID)}
+	actions := []*model.PostAction{m.settingsOpenAction(text)}
 	if sourcePostID == "" {
 		return actions
 	}
@@ -146,12 +142,12 @@ func (m *Manager) ReactionNotificationActions(userID string, currentEnabled bool
 }
 
 // UpdatedReactionNotification replaces actions on all attachments of a post.
-func (m *Manager) UpdatedReactionNotification(post *model.Post, userID string, enabled bool, sourcePostID string) *model.Post {
+func (m *Manager) UpdatedReactionNotification(post *model.Post, userID string, sourcePostID string) *model.Post {
 	muted := false
 	if sourcePostID != "" {
 		muted, _ = m.IsPostMuted(userID, sourcePostID)
 	}
-	actions := m.ReactionNotificationActions(userID, enabled, sourcePostID, muted)
+	actions := m.ReactionNotificationActions(userID, sourcePostID, muted)
 	update := post.Clone()
 	attachments := post.Attachments()
 	updatedAttachments := make([]*model.MessageAttachment, 0, len(attachments))

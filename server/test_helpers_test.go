@@ -44,6 +44,27 @@ func assertSettingsButton(t *testing.T, post *model.Post, wantName string, wantE
 	}
 }
 
+func assertOpenSettingsButton(t *testing.T, post *model.Post) {
+	t.Helper()
+	if post == nil {
+		t.Fatal("settings post is nil")
+	}
+	attachments := post.Attachments()
+	if len(attachments) != 1 || len(attachments[0].Actions) < 1 {
+		t.Fatalf("unexpected settings attachments: %#v", attachments)
+	}
+	action := attachments[0].Actions[0]
+	if action.Name != currentMessages().settingsButton {
+		t.Fatalf("button name = %q, want %q", action.Name, currentMessages().settingsButton)
+	}
+	if action.Integration == nil {
+		t.Fatal("settings action integration is nil")
+	}
+	if action.Integration.Context["action"] != "open_settings" {
+		t.Fatalf("unexpected button integration: %#v", action.Integration)
+	}
+}
+
 func waitForPost(t *testing.T, posts <-chan *model.Post) *model.Post {
 	t.Helper()
 	select {

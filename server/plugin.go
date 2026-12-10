@@ -170,6 +170,7 @@ func (p *Plugin) settingsDependencies() settings.Dependencies {
 func settingsTextFromMessages(m messages) settings.Text {
 	return settings.Text{
 		DisableButton: m.disableButton, EnableButton: m.enableButton,
+		SettingsButton: m.settingsButton, SettingsCardSent: m.commandSettingsSent,
 		PresenceButtonAway: m.presenceButtonAway, PresenceButtonAlways: m.presenceButtonAlways,
 		PauseButton: m.pauseButton, UnpauseButton: m.unpauseButton,
 		FilterSignalButton: m.filterSignalButton, FilterAllButton: m.filterAllButton,

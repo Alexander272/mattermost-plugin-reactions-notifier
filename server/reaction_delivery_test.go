@@ -81,7 +81,7 @@ func TestNotifyReactionSendsMentionAndPermalinkWhenEnabled(t *testing.T) {
 	if attachment.Title != currentMessages().goToPost || attachment.TitleLink != wantPermalink || attachment.Text != "Исходное сообщение" || attachment.Footer != currentMessages().sourcePost {
 		t.Fatalf("unexpected source post context: %#v", attachment)
 	}
-	assertSettingsButton(t, createdPost, currentMessages().disableButton, false, false)
+	assertOpenSettingsButton(t, createdPost)
 }
 
 func TestNotifyReactionGroupsUniqueReactionsFromOneUser(t *testing.T) {
