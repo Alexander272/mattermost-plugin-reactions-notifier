@@ -123,6 +123,12 @@ func ValidMuteDuration(d time.Duration) bool {
 }
 
 func (m *Manager) EmojiFilterMode(userID string) (string, error) {
+	// When the administrator disables the feature, every stored choice
+	// is ignored and the effective mode is "all"; re-enabling the
+	// setting makes the stored choice apply again.
+	if !m.ImportantFilterAllowed() {
+		return EmojiFilterAll, nil
+	}
 	value, appErr := m.deps.API.KVGet(EmojiFilterKeyPrefix + userID)
 	if appErr != nil {
 		return EmojiFilterAll, fmt.Errorf("get emoji filter: %w", appErr)

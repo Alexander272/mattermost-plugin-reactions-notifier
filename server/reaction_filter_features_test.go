@@ -172,6 +172,7 @@ func TestEmojiFilterSignalOnly(t *testing.T) {
 
 	api := reactionTestAPI()
 	p := &Plugin{api: api, botID: "bot-id", siteURL: testSiteURL}
+	p.setPluginSettings(pluginSettings{AllowImportantFilter: true})
 	settingsManager := settingsManagerForTest(t, p)
 	newTestReactionManager(t, p, 5*time.Millisecond, time.Second)
 	defer p.reactionManagerSnapshot().Close()
@@ -197,7 +198,7 @@ func TestEmojiFilterSignalOnly(t *testing.T) {
 	}
 
 	// Administrator-customised list replaces the built-in one.
-	p.setPluginSettings(pluginSettings{SignalEmojis: "heart, rocket"})
+	p.setPluginSettings(pluginSettings{AllowImportantFilter: true, SignalEmojis: "heart, rocket"})
 	if allowed, err := settingsManager.EmojiAllowed("author-id", "heart"); err != nil || !allowed {
 		t.Fatalf("emojiAllowed(heart) = %v, %v; want true", allowed, err)
 	}

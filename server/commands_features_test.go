@@ -78,6 +78,31 @@ func TestExecuteCommandPreviewScope(t *testing.T) {
 	}
 }
 
+func TestExecuteCommandFilterGate(t *testing.T) {
+	t.Parallel()
+
+	api := &fakeMattermostAPI{kv: map[string][]byte{}}
+	p := &Plugin{api: api, botID: "bot-id"}
+
+	// Off by default: the slash command is unavailable and stores nothing.
+	resp := executeReactionCommand(t, p, "/reactions filter signal")
+	if resp.Text != currentMessages().filterUnavailable {
+		t.Fatalf("filter response while disabled = %q, want unavailable text", resp.Text)
+	}
+	if got := string(api.kv[settings.EmojiFilterKeyPrefix+"author-id"]); got != "" {
+		t.Fatalf("stored filter mode = %q, want unset while disabled", got)
+	}
+
+	p.setPluginSettings(pluginSettings{AllowImportantFilter: true})
+	resp = executeReactionCommand(t, p, "/reactions filter signal")
+	if resp.Text != currentMessages().filterSignalSet {
+		t.Fatalf("filter response while enabled = %q, want signal-set text", resp.Text)
+	}
+	if got := string(api.kv[settings.EmojiFilterKeyPrefix+"author-id"]); got != settings.EmojiFilterSignal {
+		t.Fatalf("stored filter mode = %q, want %q", got, settings.EmojiFilterSignal)
+	}
+}
+
 func TestExecuteCommandStatsRequiresManageSystem(t *testing.T) {
 	t.Parallel()
 

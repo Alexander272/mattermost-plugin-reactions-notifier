@@ -2,7 +2,7 @@
   "id": "reactions-notifier",
   "name": "Уведомления о реакциях",
   "description": "Отправляет личные уведомления, когда кто-то ставит реакцию на сообщение пользователя.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "homepage_url": "https://github.com/sechexx/mattermost-plugin-reactions-notifier",
   "support_url": "https://github.com/sechexx/mattermost-plugin-reactions-notifier/issues",
   "min_server_version": "10.0.0",
@@ -50,6 +50,13 @@
         "type": "bool",
         "default": false,
         "help_text": "Если включено, бот отправляет карточку настроек каждому новому пользователю при онбординге. По умолчанию выключено; пользователи могут открыть диалог с ботом, чтобы получить карточку."
+      },
+      {
+        "key": "AllowImportantFilter",
+        "display_name": "Разрешить фильтр «только важные реакции»",
+        "type": "bool",
+        "default": false,
+        "help_text": "Если выключено, кнопка фильтра «только важные» скрыта из карточки настроек, сохранённые выборы пользователей игнорируются (приходят все реакции), а команда /reactions filter недоступна. По умолчанию выключено."
       },
       {
         "key": "SignalEmojis",

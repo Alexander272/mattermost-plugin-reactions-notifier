@@ -39,6 +39,13 @@ func (m *Manager) onboardingEnabled() bool {
 	return m.deps.SendOnboarding != nil && m.deps.SendOnboarding()
 }
 
+// ImportantFilterAllowed reports the administrator gate for the
+// important-only filter feature. A nil callback (tests, partial wiring)
+// means the feature is off, matching the plugin default.
+func (m *Manager) ImportantFilterAllowed() bool {
+	return m.deps.ImportantFilterAllowed != nil && m.deps.ImportantFilterAllowed()
+}
+
 func (m *Manager) signalEmojis() string {
 	if m.deps.SignalEmojis != nil {
 		return m.deps.SignalEmojis()

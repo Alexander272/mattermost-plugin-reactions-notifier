@@ -139,6 +139,15 @@ func (m *Manager) handleNotificationSettings(w http.ResponseWriter, r *http.Requ
 			response.Update = m.BuildSettingsPost(userID)
 		}
 	case "emoji_filter":
+		if !m.ImportantFilterAllowed() {
+			// The button is hidden when the feature is disabled; a
+			// forged request only refreshes the card without it.
+			response.EphemeralText = text.FilterUnavailable
+			if updateControl {
+				response.Update = m.BuildSettingsPost(userID)
+			}
+			break
+		}
 		mode, ok := request.Context["mode"].(string)
 		if !ok || (mode != EmojiFilterAll && mode != EmojiFilterSignal) {
 			http.Error(w, "invalid mode", http.StatusBadRequest)

@@ -126,6 +126,9 @@ func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*mo
 		}
 		return ephemeralCommandResponse(messages.pauseCleared), nil
 	case "filter":
+		if !settingsManager.ImportantFilterAllowed() {
+			return ephemeralCommandResponse(messages.filterUnavailable), nil
+		}
 		mode := ""
 		if len(parts) > 2 {
 			mode = strings.ToLower(parts[2])

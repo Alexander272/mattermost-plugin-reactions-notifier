@@ -68,18 +68,27 @@ func (m *Manager) settingsActions(text Text, enabled bool, presence string, paus
 	}
 
 	mode := presenceButtonName(text, presence)
-	return []*model.PostAction{
+	actions := []*model.PostAction{
 		{Id: "notificationsToggle", Type: model.PostActionTypeButton, Name: enabledButtonName, Style: enabledButtonStyle,
 			Integration: &model.PostActionIntegration{URL: m.actionURL(), Context: map[string]any{"action": "enabled", "enabled": !enabled, "update_control": true}}},
 		{Id: "presenceToggle", Type: model.PostActionTypeButton, Name: mode.name, Style: mode.style,
 			Integration: &model.PostActionIntegration{URL: m.actionURL(), Context: map[string]any{"action": "presence_mode", "mode": mode.next, "update_control": true}}},
 		{Id: "pauseToggle", Type: model.PostActionTypeButton, Name: pauseName, Style: pauseStyle,
 			Integration: &model.PostActionIntegration{URL: m.actionURL(), Context: pauseContext}},
-		{Id: "emojiFilterToggle", Type: model.PostActionTypeButton, Name: filterName, Style: filterStyle, Tooltip: filterTooltip,
-			Integration: &model.PostActionIntegration{URL: m.actionURL(), Context: map[string]any{"action": "emoji_filter", "mode": filterNext, "update_control": true}}},
-		{Id: "messagePreviewToggle", Type: model.PostActionTypeButton, Name: previewName, Style: previewStyle,
-			Integration: &model.PostActionIntegration{URL: m.actionURL(), Context: map[string]any{"action": "message_preview", "mode": previewNext, "update_control": true}}},
 	}
+	// The important-only filter button exists only when the administrator
+	// allows the feature; otherwise the filter is fully disabled.
+	if m.ImportantFilterAllowed() {
+		actions = append(actions, &model.PostAction{
+			Id: "emojiFilterToggle", Type: model.PostActionTypeButton, Name: filterName, Style: filterStyle, Tooltip: filterTooltip,
+			Integration: &model.PostActionIntegration{URL: m.actionURL(), Context: map[string]any{"action": "emoji_filter", "mode": filterNext, "update_control": true}},
+		})
+	}
+	actions = append(actions, &model.PostAction{
+		Id: "messagePreviewToggle", Type: model.PostActionTypeButton, Name: previewName, Style: previewStyle,
+		Integration: &model.PostActionIntegration{URL: m.actionURL(), Context: map[string]any{"action": "message_preview", "mode": previewNext, "update_control": true}},
+	})
+	return actions
 }
 
 // signalEmojiTooltip renders known signal emoji names as Unicode emoji

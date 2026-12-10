@@ -63,6 +63,7 @@ type messages struct {
 	filterSignalState     string
 	filterAllState        string
 	invalidFilterFormat   string
+	filterUnavailable     string
 	previewButtonOff      string
 	previewButtonChannels string
 	previewButtonAll      string
@@ -176,6 +177,7 @@ func messagesFor(language string) messages {
 			filterSignalState:     "important only",
 			filterAllState:        "all",
 			invalidFilterFormat:   "Invalid filter: %s. Use `/reactions filter all` or `/reactions filter signal`.",
+			filterUnavailable:     "The important-only filter is disabled by this server's administrator.",
 			previewButtonOff:      "Hide message text",
 			previewButtonChannels: "Text preview: channels only",
 			previewButtonAll:      "Text preview: everywhere",
@@ -257,6 +259,7 @@ func messagesFor(language string) messages {
 		filterSignalState:     "только важные",
 		filterAllState:        "все",
 		invalidFilterFormat:   "Некорректный фильтр: %s. Используйте `/reactions filter all` или `/reactions filter signal`.",
+		filterUnavailable:     "Фильтр «только важные реакции» отключён администратором сервера.",
 		previewButtonOff:      "Скрыть текст сообщений",
 		previewButtonChannels: "Превью текста: только каналы",
 		previewButtonAll:      "Превью текста: везде",

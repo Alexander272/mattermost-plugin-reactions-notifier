@@ -45,7 +45,10 @@ type Dependencies struct {
 	SendOnboarding func() bool
 	// MessagePreviewCeiling returns the administrator-set maximum message
 	// preview scope (off/channels/all); users may only narrow below it.
-	MessagePreviewCeiling    func() string
+	MessagePreviewCeiling func() string
+	// ImportantFilterAllowed reports whether the administrator enables the
+	// important-only reaction filter feature at all.
+	ImportantFilterAllowed   func() bool
 	CollapsedThreadsDisabled func() bool
 	NewMutex                 func(name string) (CancellableMutex, error)
 	Text                     func() Text
@@ -82,6 +85,7 @@ type Text struct {
 	PreviewStateChannels  string
 	PreviewStateAll       string
 	PreviewSetFormat      string
+	FilterUnavailable     string
 	SignalEmojis          string
 	PausedStatusFormat    string
 	FilterSignalSet       string

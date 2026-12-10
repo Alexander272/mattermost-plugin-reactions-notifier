@@ -23,7 +23,7 @@ func TestSettingsCardButtonsReflectCurrentState(t *testing.T) {
 	p := &Plugin{api: api, botID: "bot-id"}
 
 	settingsManager := settingsManagerForTest(t, p)
-	p.setPluginSettings(pluginSettings{MessagePreviewScope: settings.PreviewScopeAll})
+	p.setPluginSettings(pluginSettings{MessagePreviewScope: settings.PreviewScopeAll, AllowImportantFilter: true})
 	post := settingsManager.BuildSettingsPost("author-id")
 	if !strings.Contains(post.Message, currentMessages().stateEnabled) || !strings.Contains(post.Message, currentMessages().presenceAwayOnly) || !strings.Contains(post.Message, currentMessages().previewStateAll) {
 		t.Fatalf("settings card message = %q, want current state line", post.Message)
@@ -68,6 +68,40 @@ func TestSettingsCardButtonsReflectCurrentState(t *testing.T) {
 		t.Fatalf("always user presence button = %#v, want away button sending mode=away", actions[1])
 	}
 }
+func TestSettingsCardHidesImportantFilterWhenDisabledByAdmin(t *testing.T) {
+	t.Parallel()
+
+	api := &fakeMattermostAPI{kv: map[string][]byte{
+		settings.EmojiFilterKeyPrefix + "author-id": []byte(settings.EmojiFilterSignal),
+	}}
+	p := &Plugin{api: api, botID: "bot-id"}
+	settingsManager := settingsManagerForTest(t, p)
+
+	// Feature off (the default): no button, and the stored signal
+	// choice is ignored so every reaction passes.
+	post := settingsManager.BuildSettingsPost("author-id")
+	for _, action := range post.Attachments()[0].Actions {
+		if action.Id == "emojiFilterToggle" {
+			t.Fatalf("settings card shows the filter button while the feature is disabled: %#v", post.Attachments()[0].Actions)
+		}
+	}
+	if mode, err := settingsManager.EmojiFilterMode("author-id"); err != nil || mode != settings.EmojiFilterAll {
+		t.Fatalf("EmojiFilterMode() = %q, %v; want effective %q while disabled", mode, err, settings.EmojiFilterAll)
+	}
+	if allowed, err := settingsManager.EmojiAllowed("author-id", "fire"); err != nil || !allowed {
+		t.Fatalf("EmojiAllowed(fire) = %v, %v; want true while the feature is disabled", allowed, err)
+	}
+
+	// Re-enabling makes the stored choice apply again.
+	p.setPluginSettings(pluginSettings{AllowImportantFilter: true})
+	if mode, err := settingsManager.EmojiFilterMode("author-id"); err != nil || mode != settings.EmojiFilterSignal {
+		t.Fatalf("EmojiFilterMode() = %q, %v; want stored %q after re-enabling", mode, err, settings.EmojiFilterSignal)
+	}
+	if allowed, err := settingsManager.EmojiAllowed("author-id", "heart"); err != nil || allowed {
+		t.Fatalf("EmojiAllowed(heart) = %v, %v; want false for non-signal emoji in signal mode", allowed, err)
+	}
+}
+
 func TestPresenceModeButtonUpdatesSettings(t *testing.T) {
 	t.Parallel()
 
@@ -115,7 +149,7 @@ func TestMessagePreviewButtonUpdatesSettings(t *testing.T) {
 		kv:      map[string][]byte{},
 	}
 	p := &Plugin{api: api, botID: "bot-id"}
-	p.setPluginSettings(pluginSettings{MessagePreviewScope: settings.PreviewScopeAll})
+	p.setPluginSettings(pluginSettings{MessagePreviewScope: settings.PreviewScopeAll, AllowImportantFilter: true})
 	body, err := json.Marshal(&model.PostActionIntegrationRequest{
 		UserId:    "author-id",
 		PostId:    "control-id",
@@ -174,8 +208,14 @@ func TestUserOpeningBotDMGetsSettingsCardEvenWithoutOnboarding(t *testing.T) {
 		t.Fatalf("settings card channel = %q, want dm-id", card.ChannelId)
 	}
 	attachments := card.Attachments()
-	if len(attachments) != 1 || len(attachments[0].Actions) != 5 {
-		t.Fatalf("settings card attachments = %#v, want one attachment with five actions", attachments)
+	// The important-only filter is off by default, so its button is hidden.
+	if len(attachments) != 1 || len(attachments[0].Actions) != 4 {
+		t.Fatalf("settings card attachments = %#v, want one attachment with four actions", attachments)
+	}
+	for _, action := range attachments[0].Actions {
+		if action.Id == "emojiFilterToggle" {
+			t.Fatalf("settings card shows the filter button while the feature is disabled: %#v", attachments[0].Actions)
+		}
 	}
 
 	// A second message inside the cooldown does not spam another card.

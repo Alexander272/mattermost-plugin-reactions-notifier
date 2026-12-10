@@ -143,6 +143,9 @@ func (p *Plugin) settingsDependencies() settings.Dependencies {
 		MessagePreviewCeiling: func() string {
 			return p.getPluginSettings().MessagePreviewScope
 		},
+		ImportantFilterAllowed: func() bool {
+			return p.getPluginSettings().AllowImportantFilter
+		},
 		CollapsedThreadsDisabled: func() bool {
 			api := p.effectiveAPI()
 			if api == nil {
@@ -185,8 +188,8 @@ func settingsTextFromMessages(m messages) settings.Text {
 		PreviewButtonOff: m.previewButtonOff, PreviewButtonChannels: m.previewButtonChannels,
 		PreviewButtonAll: m.previewButtonAll, PreviewStateOff: m.previewStateOff,
 		PreviewStateChannels: m.previewStateChannels, PreviewStateAll: m.previewStateAll,
-		PreviewSetFormat: m.previewSetFormat,
-		FilterSignalSet:  m.filterSignalSet, NotificationsDisabled: m.notificationsDisabled,
+		PreviewSetFormat: m.previewSetFormat, FilterUnavailable: m.filterUnavailable,
+		FilterSignalSet: m.filterSignalSet, NotificationsDisabled: m.notificationsDisabled,
 		NotificationsEnabled: m.notificationsEnabled, PresenceAwaySet: m.presenceAwaySet,
 		PresenceAlwaysSet: m.presenceAlwaysSet, PauseCleared: m.pauseCleared,
 		PauseSetFormat: m.pauseSetFormat, FilterAllSet: m.filterAllSet,
