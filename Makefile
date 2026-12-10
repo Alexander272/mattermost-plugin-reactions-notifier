@@ -1,14 +1,11 @@
 GO ?= go
 PLUGIN_ID := reactions-notifier
-VERSION ?= 0.7.0
-LANGUAGE ?= ru
-PACKAGE ?= RUS
-MANIFEST ?= plugin.rus.json
+VERSION ?= 1.0.0
 DIST_DIR := dist
 BUNDLE_DIR := $(DIST_DIR)/$(PLUGIN_ID)
 SERVER_DIST_DIR := $(BUNDLE_DIR)/server/dist
 
-.PHONY: test test-eng vet vulncheck build package package-language source-zip release clean
+.PHONY: test test-eng vet vulncheck build package source-zip release clean
 
 test:
 	$(GO) test ./...
@@ -22,20 +19,20 @@ vet:
 vulncheck:
 	$(GO) run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
+# The plugin resolves en/ru texts from each user's Mattermost locale at
+# runtime, so a single binary (with English as the fallback language for
+# unsupported locales) serves every user. The manifest is the English
+# plugin.json.
 build:
 	rm -rf $(BUNDLE_DIR)
 	mkdir -p $(SERVER_DIST_DIR)
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -ldflags="-s -w -X main.buildLanguage=$(LANGUAGE)" -o $(SERVER_DIST_DIR)/plugin-linux-amd64 ./server
-	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 $(GO) build -trimpath -ldflags="-s -w -X main.buildLanguage=$(LANGUAGE)" -o $(SERVER_DIST_DIR)/plugin-linux-arm64 ./server
-	cp $(MANIFEST) $(BUNDLE_DIR)/plugin.json
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -ldflags="-s -w -X main.buildLanguage=en" -o $(SERVER_DIST_DIR)/plugin-linux-amd64 ./server
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 $(GO) build -trimpath -ldflags="-s -w -X main.buildLanguage=en" -o $(SERVER_DIST_DIR)/plugin-linux-arm64 ./server
+	cp plugin.json $(BUNDLE_DIR)/plugin.json
 
-package:
-	$(MAKE) package-language VERSION=$(VERSION) LANGUAGE=ru PACKAGE=RUS MANIFEST=plugin.rus.json
-	$(MAKE) package-language VERSION=$(VERSION) LANGUAGE=en PACKAGE=ENG MANIFEST=plugin.json
-
-package-language: build
+package: build
 	mkdir -p $(DIST_DIR)
-	tar -C $(DIST_DIR) -czf $(DIST_DIR)/$(PLUGIN_ID)-$(PACKAGE)-$(VERSION).tar.gz $(PLUGIN_ID)
+	tar -C $(DIST_DIR) -czf $(DIST_DIR)/$(PLUGIN_ID)-$(VERSION).tar.gz $(PLUGIN_ID)
 
 source-zip:
 	mkdir -p $(DIST_DIR)

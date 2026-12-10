@@ -2,16 +2,11 @@
 
 A server plugin for Mattermost 10.x. The `Reactions` bot sends opt-in direct messages when other users react to a post.
 
-## Choose Your Package
+## Package
 
-Each release contains two installable archives:
+Each release contains a single installable archive: `reactions-notifier-<version>.tar.gz`.
 
-| File name | Bot language |
-| --- | --- |
-| `reactions-notifier-RUS-<version>.tar.gz` | Russian (Русский) |
-| `reactions-notifier-ENG-<version>.tar.gz` | English |
-
-Install only one package. Both packages use the same Plugin ID and contain identical functionality; the plugin description, bot messages, buttons, and post labels are localized. You can switch between RUS and ENG during an upgrade without losing notification settings or onboarding markers.
+Bot messages, buttons, and post labels are localized per user: each user sees texts in their own Mattermost locale (English or Russian; other locales fall back to English). The plugin description and System Console settings schema in the manifest are in English.
 
 ## Features
 
@@ -26,7 +21,7 @@ Install only one package. Both packages use the same Plugin ID and contain ident
 - Removed reactions are excluded, and duplicate user/emoji pairs are counted once.
 - Reaction preferences are checked again immediately before a summary is sent.
 - Reactions on posts from channels the author has muted (or set to never notify on desktop/push) are not notified; a reaction is treated like a mention, so "mention only" channel levels still notify.
-- Notifications include a permalink, source post card, and an enable/disable button.
+- Notifications include a permalink, source post card, a **Settings** button that opens the full settings card, and a stop-following button. Clicking **Settings** never disables notifications by accident.
 - An author's own reactions, reactions by bots, reactions on bot, webhook, system, or deleted posts are ignored.
 - Notifications respect the author's do-not-disturb status (always suppressed), away-only presence mode, temporary pauses, muted posts, and threads the author unfollowed.
 - Re-adding a reaction that was already notified about within the last 10 minutes does not send a duplicate.
@@ -55,7 +50,7 @@ Pending reaction groups are stored in memory. Restarting or upgrading the plugin
 
 ## Installation
 
-1. Open the [latest release](https://github.com/sechexx/mattermost-plugin-reactions-notifier/releases/latest) and download either the `RUS` or `ENG` `.tar.gz` package from the table above.
+1. Open the [latest release](https://github.com/sechexx/mattermost-plugin-reactions-notifier/releases/latest) and download the `reactions-notifier-<version>.tar.gz` package.
 2. Open `System Console -> Plugins -> Plugin Management`.
 3. Upload the archive with `Upload Plugin` and enable it.
 
@@ -73,7 +68,7 @@ go test ./...
 go vet ./...
 ```
 
-Both installable archives are written to `dist/`.
+The installable archive is written to `dist/`.
 
 ## License
 
