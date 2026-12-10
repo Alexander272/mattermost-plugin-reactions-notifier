@@ -37,7 +37,7 @@ func (m *Manager) prepareReactionBatch(snapshot batchSnapshot) (*model.Post, err
 		return nil, nil
 	}
 	permalink := fmt.Sprintf("%s/_redirect/pl/%s", m.deps.SiteURL, snapshot.postID)
-	message, err := m.reactionBatchMessage(snapshot.reactions, permalink)
+	message, err := m.reactionBatchMessage(snapshot.reactions)
 	if err != nil {
 		return nil, err
 	}

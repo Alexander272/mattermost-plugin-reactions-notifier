@@ -65,7 +65,7 @@ func TestNotifyReactionSendsMentionAndPermalinkWhenEnabled(t *testing.T) {
 	if createdPost.ChannelId != "dm-id" || createdPost.UserId != "bot-id" {
 		t.Fatalf("unexpected notification destination: %#v", createdPost)
 	}
-	wantMessage := fmt.Sprintf(currentMessages().singleReaction, "alice", "fire", "https://chat.example.com/_redirect/pl/"+testPostID)
+	wantMessage := fmt.Sprintf(currentMessages().singleReaction, "alice", "fire")
 	if createdPost.Message != wantMessage {
 		t.Fatalf("message = %q, want %q", createdPost.Message, wantMessage)
 	}
@@ -99,7 +99,7 @@ func TestNotifyReactionGroupsUniqueReactionsFromOneUser(t *testing.T) {
 	}
 
 	post := waitForPost(t, api.postCreated)
-	want := fmt.Sprintf(currentMessages().sameUserReactions, "alice", ":fire: :heart:", testSiteURL+"/_redirect/pl/"+testPostID)
+	want := fmt.Sprintf(currentMessages().sameUserReactions, "alice", ":fire: :heart:")
 	if post.Message != want {
 		t.Fatalf("message = %q, want %q", post.Message, want)
 	}
@@ -121,7 +121,7 @@ func TestRemovedReactionIsExcludedFromSummary(t *testing.T) {
 	p.ReactionHasBeenRemoved(nil, &model.Reaction{PostId: testPostID, UserId: "reactor-id", EmojiName: "heart"})
 
 	post := waitForPost(t, api.postCreated)
-	want := fmt.Sprintf(currentMessages().singleReaction, "alice", "fire", testSiteURL+"/_redirect/pl/"+testPostID)
+	want := fmt.Sprintf(currentMessages().singleReaction, "alice", "fire")
 	if post.Message != want {
 		t.Fatalf("message = %q, want %q", post.Message, want)
 	}
@@ -179,7 +179,7 @@ func TestRemovedReactionDuringSummaryPreparationIsExcluded(t *testing.T) {
 	close(api.continueDirectChannel)
 
 	post := waitForPost(t, api.postCreated)
-	want := fmt.Sprintf(currentMessages().singleReaction, "alice", "fire", testSiteURL+"/_redirect/pl/"+testPostID)
+	want := fmt.Sprintf(currentMessages().singleReaction, "alice", "fire")
 	if post.Message != want {
 		t.Fatalf("message = %q, want %q", post.Message, want)
 	}

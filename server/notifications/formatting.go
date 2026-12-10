@@ -8,7 +8,9 @@ import (
 	"time"
 )
 
-func (m *Manager) reactionBatchMessage(reactions []pendingReaction, permalink string) (string, error) {
+// reactionBatchMessage renders the notification text without a raw
+// permalink: the link is carried by the attachment title ("go to post").
+func (m *Manager) reactionBatchMessage(reactions []pendingReaction) (string, error) {
 	text := m.deps.LocalizedText()
 	userIDs := make(map[string]struct{})
 	for _, reaction := range reactions {
@@ -26,12 +28,12 @@ func (m *Manager) reactionBatchMessage(reactions []pendingReaction, permalink st
 			return "", errors.New("reacting user has no username")
 		}
 		if len(reactions) == 1 {
-			return fmt.Sprintf(text.SingleReaction, user.Username, reactions[0].EmojiName, permalink), nil
+			return fmt.Sprintf(text.SingleReaction, user.Username, reactions[0].EmojiName), nil
 		}
-		return fmt.Sprintf(text.SameUserReactions, user.Username, formatSingleUserEmojis(reactions, text), permalink), nil
+		return fmt.Sprintf(text.SameUserReactions, user.Username, formatSingleUserEmojis(reactions, text)), nil
 	}
 	userCount, reactionCount := len(userIDs), len(reactions)
-	return fmt.Sprintf(text.MultipleReactions, userCount, plural(text.Language, userCount, text.UserForms), userVerb(text, userCount), reactionCount, plural(text.Language, reactionCount, text.ReactionForms), formatEmojiDistribution(reactions, text), permalink), nil
+	return fmt.Sprintf(text.MultipleReactions, userCount, plural(text.Language, userCount, text.UserForms), userVerb(text, userCount), reactionCount, plural(text.Language, reactionCount, text.ReactionForms), formatEmojiDistribution(reactions, text)), nil
 }
 
 func plural(language string, value int, forms [3]string) string {

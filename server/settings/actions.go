@@ -111,8 +111,9 @@ func (m *Manager) BuildSettingsPost(userID string) *model.Post {
 		message += "\n\n" + text.FilterSignalSet
 	}
 	post := &model.Post{ChannelId: "", UserId: m.deps.BotID, Message: message}
+	// The card text lives only in Message: repeating it as the attachment
+	// Text/Fallback renders it twice in clients that show both.
 	model.ParseMessageAttachment(post, []*model.MessageAttachment{{
-		Fallback: message, Text: message,
 		Actions: m.settingsActions(enabled, presence, paused, filterMode),
 	}})
 	return post

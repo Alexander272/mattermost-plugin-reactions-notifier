@@ -29,7 +29,7 @@ func TestEnglishMessages(t *testing.T) {
 	if got := messages.plural(2, messages.userForms); got != "users" {
 		t.Fatalf("plural users = %q", got)
 	}
-	if got := fmt.Sprintf(messages.singleReaction, "alice", "fire", "https://example.com/post"); got != "@alice reacted with :fire: to your post:\n\nhttps://example.com/post" {
+	if got := fmt.Sprintf(messages.singleReaction, "alice", "fire"); got != "@alice reacted with :fire: to your post" {
 		t.Fatalf("English reaction message = %q", got)
 	}
 }

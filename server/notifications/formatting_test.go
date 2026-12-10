@@ -21,12 +21,12 @@ func TestReactionSummaryIncludesTopFiveEmojiDistribution(t *testing.T) {
 	}
 
 	for language, want := range map[string]string{
-		"ru": "2 пользователя поставили 8 реакций на ваше сообщение: :fire: ×2, :heart: ×2, :thumbsup: ×1, :tada: ×1, :eyes: ×1, и ещё 1\n\nhttps://chat.example.com/post",
-		"en": "2 users added 8 reactions to your post: :fire: ×2, :heart: ×2, :thumbsup: ×1, :tada: ×1, :eyes: ×1, and 1 more\n\nhttps://chat.example.com/post",
+		"ru": "2 пользователя поставили 8 реакций на ваше сообщение: :fire: ×2, :heart: ×2, :thumbsup: ×1, :tada: ×1, :eyes: ×1, и ещё 1",
+		"en": "2 users added 8 reactions to your post: :fire: ×2, :heart: ×2, :thumbsup: ×1, :tada: ×1, :eyes: ×1, and 1 more",
 	} {
 		text := formattingTestText(language)
 		manager := newTestManager(text)
-		message, err := manager.reactionBatchMessage(reactions, "https://chat.example.com/post")
+		message, err := manager.reactionBatchMessage(reactions)
 		manager.Close()
 		if err != nil {
 			t.Fatalf("reactionBatchMessage(%s) error = %v", language, err)
@@ -56,7 +56,7 @@ func formattingTestText(language string) Text {
 	if language == "en" {
 		return Text{
 			Language:          language,
-			MultipleReactions: "%d %s %s %d %s to your post: %s\n\n%s",
+			MultipleReactions: "%d %s %s %d %s to your post: %s",
 			SingularUserVerb:  "added", PluralUserVerb: "added",
 			UserForms:     [3]string{"user", "users", "users"},
 			ReactionForms: [3]string{"reaction", "reactions", "reactions"},
@@ -65,7 +65,7 @@ func formattingTestText(language string) Text {
 	}
 	return Text{
 		Language:          language,
-		MultipleReactions: "%d %s %s %d %s на ваше сообщение: %s\n\n%s",
+		MultipleReactions: "%d %s %s %d %s на ваше сообщение: %s",
 		SingularUserVerb:  "поставил", PluralUserVerb: "поставили",
 		UserForms:     [3]string{"пользователь", "пользователя", "пользователей"},
 		ReactionForms: [3]string{"реакцию", "реакции", "реакций"},
