@@ -32,7 +32,7 @@ func (m *Manager) unmutePostAction(text Text, postID string) *model.PostAction {
 	}
 }
 
-func (m *Manager) settingsActions(text Text, enabled bool, presence string, paused bool, filterMode string) []*model.PostAction {
+func (m *Manager) settingsActions(text Text, enabled bool, presence string, paused bool, filterMode string, previewScope string, previewNext string) []*model.PostAction {
 	enabledButtonName, enabledButtonStyle := text.DisableButton, "danger"
 	if !enabled {
 		enabledButtonName, enabledButtonStyle = text.EnableButton, "primary"
@@ -58,6 +58,15 @@ func (m *Manager) settingsActions(text Text, enabled bool, presence string, paus
 	// shortcodes like ":fire:" as images.
 	filterTooltip = signalEmojiTooltip(filterTooltip)
 
+	// The preview button names the next scope in the cycle
+	// (off -> all -> channels), like the other toggle buttons name their
+	// target state; it is highlighted while any preview is active.
+	previewName := previewButtonName(text, previewNext)
+	previewStyle := "secondary"
+	if previewScope != PreviewScopeOff {
+		previewStyle = "primary"
+	}
+
 	mode := presenceButtonName(text, presence)
 	return []*model.PostAction{
 		{Id: "notificationsToggle", Type: model.PostActionTypeButton, Name: enabledButtonName, Style: enabledButtonStyle,
@@ -68,6 +77,8 @@ func (m *Manager) settingsActions(text Text, enabled bool, presence string, paus
 			Integration: &model.PostActionIntegration{URL: m.actionURL(), Context: pauseContext}},
 		{Id: "emojiFilterToggle", Type: model.PostActionTypeButton, Name: filterName, Style: filterStyle, Tooltip: filterTooltip,
 			Integration: &model.PostActionIntegration{URL: m.actionURL(), Context: map[string]any{"action": "emoji_filter", "mode": filterNext, "update_control": true}}},
+		{Id: "messagePreviewToggle", Type: model.PostActionTypeButton, Name: previewName, Style: previewStyle,
+			Integration: &model.PostActionIntegration{URL: m.actionURL(), Context: map[string]any{"action": "message_preview", "mode": previewNext, "update_control": true}}},
 	}
 }
 
@@ -94,6 +105,31 @@ func signalEmojiTooltip(list string) string {
 	return strings.Join(parts, ",")
 }
 
+// previewButtonName labels the preview toggle with its target scope.
+func previewButtonName(text Text, next string) string {
+	switch NormalizePreviewScope(next) {
+	case PreviewScopeAll:
+		return text.PreviewButtonAll
+	case PreviewScopeChannels:
+		return text.PreviewButtonChannels
+	default:
+		return text.PreviewButtonOff
+	}
+}
+
+// PreviewStateLabel renders an effective preview scope for status lines
+// and confirmations.
+func PreviewStateLabel(text Text, scope string) string {
+	switch NormalizePreviewScope(scope) {
+	case PreviewScopeAll:
+		return text.PreviewStateAll
+	case PreviewScopeChannels:
+		return text.PreviewStateChannels
+	default:
+		return text.PreviewStateOff
+	}
+}
+
 type presenceButtonMode struct {
 	name  string
 	style string
@@ -114,6 +150,8 @@ func (m *Manager) BuildSettingsPost(userID string) *model.Post {
 	enabled, _ := m.NotificationsEnabled(userID)
 	presence, _ := m.PresenceMode(userID)
 	filterMode, _ := m.EmojiFilterMode(userID)
+	previewScope, _ := m.PreviewScope(userID)
+	previewNext, _ := m.NextPreviewScope(userID)
 	until, _ := m.MutedUntil(userID)
 	paused := !until.IsZero() && time.Now().Before(until)
 
@@ -131,7 +169,7 @@ func (m *Manager) BuildSettingsPost(userID string) *model.Post {
 		if filterMode == EmojiFilterSignal {
 			filterState = text.FilterSignalState
 		}
-		message = fmt.Sprintf(text.StatusFormat, state, presenceState, filterState) + "\n\n" + message
+		message = fmt.Sprintf(text.StatusFormat, state, presenceState, filterState, PreviewStateLabel(text, previewScope)) + "\n\n" + message
 	}
 	if paused {
 		message += "\n\n" + fmt.Sprintf(text.PausedStatusFormat, text.FormatDuration(time.Until(until)))
@@ -143,7 +181,7 @@ func (m *Manager) BuildSettingsPost(userID string) *model.Post {
 	// The card text lives only in Message: repeating it as the attachment
 	// Text/Fallback renders it twice in clients that show both.
 	model.ParseMessageAttachment(post, []*model.MessageAttachment{{
-		Actions: m.settingsActions(text, enabled, presence, paused, filterMode),
+		Actions: m.settingsActions(text, enabled, presence, paused, filterMode, previewScope, previewNext),
 	}})
 	return post
 }

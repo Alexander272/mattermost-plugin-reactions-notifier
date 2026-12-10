@@ -17,6 +17,15 @@ const (
 	sentReactionTTL       = 600
 )
 
+// Message preview scopes returned by Dependencies.PreviewScope. The
+// effective scope already accounts for the user's preference and the
+// administrator ceiling (see the settings package).
+const (
+	PreviewScopeOff      = "off"
+	PreviewScopeChannels = "channels"
+	PreviewScopeAll      = "all"
+)
+
 // API is the subset of Mattermost's plugin API required by this package.
 type API interface {
 	GetPost(postID string) (*model.Post, *model.AppError)
@@ -58,11 +67,13 @@ type Dependencies struct {
 	ChannelAllowsNotifications func(userID, channelID string, channelType model.ChannelType) (bool, error)
 	ThreadAllows               func(authorID string, sourcePost *model.Post) (bool, error)
 	SourceChannelType          func(channelID string) model.ChannelType
-	IncludeMessagePreview      func() bool
-	NotificationActions        func(userID string, sourcePostID string, muted bool) []*model.PostAction
-	LocalizedText              func() Text
-	LocalizedTextForUser       func(userID string) Text
-	LogError                   func(message string, keyValuePairs ...any)
+	// PreviewScope returns the author's effective message preview scope
+	// (off/channels/all), capped by the administrator ceiling.
+	PreviewScope         func(userID string) (string, error)
+	NotificationActions  func(userID string, sourcePostID string, muted bool) []*model.PostAction
+	LocalizedText        func() Text
+	LocalizedTextForUser func(userID string) Text
+	LogError             func(message string, keyValuePairs ...any)
 }
 
 // pendingReaction is the internal representation of a reaction being aggregated.

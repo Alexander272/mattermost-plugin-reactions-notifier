@@ -37,12 +37,15 @@ type ScheduledJob interface {
 // Dependencies are supplied by the plugin package. Settings does not import
 // package main and has no access to Plugin internals.
 type Dependencies struct {
-	API                      API
-	BotID                    string
-	PluginID                 string
-	DefaultEnabled           func() bool
-	SignalEmojis             func() string
-	SendOnboarding           func() bool
+	API            API
+	BotID          string
+	PluginID       string
+	DefaultEnabled func() bool
+	SignalEmojis   func() string
+	SendOnboarding func() bool
+	// MessagePreviewCeiling returns the administrator-set maximum message
+	// preview scope (off/channels/all); users may only narrow below it.
+	MessagePreviewCeiling    func() string
 	CollapsedThreadsDisabled func() bool
 	NewMutex                 func(name string) (CancellableMutex, error)
 	Text                     func() Text
@@ -72,6 +75,13 @@ type Text struct {
 	PresenceAwayOnlyState string
 	FilterSignalState     string
 	FilterAllState        string
+	PreviewButtonOff      string
+	PreviewButtonChannels string
+	PreviewButtonAll      string
+	PreviewStateOff       string
+	PreviewStateChannels  string
+	PreviewStateAll       string
+	PreviewSetFormat      string
 	SignalEmojis          string
 	PausedStatusFormat    string
 	FilterSignalSet       string

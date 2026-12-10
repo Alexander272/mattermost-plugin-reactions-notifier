@@ -4,21 +4,23 @@ import (
 	"fmt"
 
 	"github.com/mattermost/mattermost/server/public/model"
+	"github.com/sechexx/mattermost-plugin-reactions-notifier/server/settings"
 )
 
 // pluginSettings mirrors the settings_schema declared in plugin.json /
 // plugin.rus.json. Keys must match the schema "key" values exactly.
 type pluginSettings struct {
-	DefaultEnabled        bool   `json:"DefaultEnabled"`
-	AllowDirectMessages   bool   `json:"AllowDirectMessages"`
-	IncludeMessagePreview bool   `json:"IncludeMessagePreview"`
-	SendOnboarding        bool   `json:"SendOnboarding"`
-	SignalEmojis          string `json:"SignalEmojis"`
+	DefaultEnabled      bool   `json:"DefaultEnabled"`
+	AllowDirectMessages bool   `json:"AllowDirectMessages"`
+	MessagePreviewScope string `json:"MessagePreviewScope"`
+	SendOnboarding      bool   `json:"SendOnboarding"`
+	SignalEmojis        string `json:"SignalEmojis"`
 }
 
 func defaultPluginSettings() pluginSettings {
 	return pluginSettings{
 		AllowDirectMessages: true,
+		MessagePreviewScope: settings.PreviewScopeOff,
 	}
 }
 

@@ -49,7 +49,7 @@ func TestNotifyReactionSendsMentionAndPermalinkWhenEnabled(t *testing.T) {
 		},
 	}
 	p := &Plugin{api: api, botID: "bot-id", siteURL: testSiteURL}
-	p.setPluginSettings(pluginSettings{AllowDirectMessages: true, IncludeMessagePreview: true})
+	p.setPluginSettings(pluginSettings{AllowDirectMessages: true, MessagePreviewScope: "channels"})
 	newTestReactionManager(t, p, 5*time.Millisecond, time.Second)
 	defer p.reactionManagerSnapshot().Close()
 

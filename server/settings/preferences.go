@@ -170,6 +170,100 @@ func (m *Manager) EmojiAllowed(userID, emojiName string) (bool, error) {
 	return m.signalEmojiSet()[strings.ToLower(emojiName)], nil
 }
 
+// NormalizePreviewScope maps a raw scope value (administrator setting or
+// stored user preference) to a canonical one; unknown values mean "off".
+func NormalizePreviewScope(scope string) string {
+	switch strings.ToLower(strings.TrimSpace(scope)) {
+	case PreviewScopeChannels, "channel":
+		return PreviewScopeChannels
+	case PreviewScopeAll, "everywhere", "personal":
+		return PreviewScopeAll
+	default:
+		return PreviewScopeOff
+	}
+}
+
+func previewScopeRank(scope string) int {
+	switch NormalizePreviewScope(scope) {
+	case PreviewScopeAll:
+		return 2
+	case PreviewScopeChannels:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func minPreviewScope(a, b string) string {
+	if previewScopeRank(a) <= previewScopeRank(b) {
+		return NormalizePreviewScope(a)
+	}
+	return NormalizePreviewScope(b)
+}
+
+// previewCeiling returns the administrator-set maximum preview scope.
+// A nil callback (tests, partial wiring) means preview is fully off.
+func (m *Manager) previewCeiling() string {
+	if m.deps.MessagePreviewCeiling == nil {
+		return PreviewScopeOff
+	}
+	return NormalizePreviewScope(m.deps.MessagePreviewCeiling())
+}
+
+// PreviewScope returns the user's effective message preview scope: the
+// stored preference capped by the administrator ceiling. Users who never
+// chose inherit the ceiling. KV failures fail closed (off) because the
+// preview discloses message text.
+func (m *Manager) PreviewScope(userID string) (string, error) {
+	ceiling := m.previewCeiling()
+	value, appErr := m.deps.API.KVGet(MessagePreviewKeyPrefix + userID)
+	if appErr != nil {
+		return PreviewScopeOff, fmt.Errorf("get message preview preference: %w", appErr)
+	}
+	stored := strings.TrimSpace(string(value))
+	if stored == "" {
+		stored = ceiling
+	}
+	return minPreviewScope(stored, ceiling), nil
+}
+
+func (m *Manager) SetPreviewScope(userID, scope string) error {
+	if appErr := m.deps.API.KVSet(MessagePreviewKeyPrefix+userID, []byte(NormalizePreviewScope(scope))); appErr != nil {
+		return fmt.Errorf("save message preview preference: %w", appErr)
+	}
+	return nil
+}
+
+// nextPreviewScope advances through the button cycle
+// off -> all -> channels -> off, skipping scopes above the ceiling.
+func nextPreviewScope(current, ceiling string) string {
+	ceiling = NormalizePreviewScope(ceiling)
+	cycle := []string{PreviewScopeOff, PreviewScopeAll, PreviewScopeChannels}
+	index := 0
+	for i, scope := range cycle {
+		if scope == NormalizePreviewScope(current) {
+			index = i
+		}
+	}
+	for step := 1; step <= len(cycle); step++ {
+		candidate := cycle[(index+step)%len(cycle)]
+		if previewScopeRank(candidate) <= previewScopeRank(ceiling) {
+			return candidate
+		}
+	}
+	return PreviewScopeOff
+}
+
+// NextPreviewScope returns the scope the preview button should store when
+// pressed, based on the user's current effective scope.
+func (m *Manager) NextPreviewScope(userID string) (string, error) {
+	current, err := m.PreviewScope(userID)
+	if err != nil {
+		return PreviewScopeOff, err
+	}
+	return nextPreviewScope(current, m.previewCeiling()), nil
+}
+
 func hashedKVKey(prefix, parts string) string {
 	sum := sha256.Sum256([]byte(parts))
 	return prefix + hex.EncodeToString(sum[:])[:32]

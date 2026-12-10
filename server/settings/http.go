@@ -156,6 +156,28 @@ func (m *Manager) handleNotificationSettings(w http.ResponseWriter, r *http.Requ
 		if updateControl {
 			response.Update = m.BuildSettingsPost(userID)
 		}
+	case "message_preview":
+		mode, ok := request.Context["mode"].(string)
+		if !ok {
+			http.Error(w, "invalid mode", http.StatusBadRequest)
+			return
+		}
+		scope := NormalizePreviewScope(mode)
+		if mode != scope {
+			http.Error(w, "invalid mode", http.StatusBadRequest)
+			return
+		}
+		if err := m.SetPreviewScope(userID, scope); err != nil {
+			http.Error(w, "failed to save message preview setting", http.StatusInternalServerError)
+			return
+		}
+		// Report the effective scope: it may be capped by the
+		// administrator ceiling below the stored choice.
+		effective, _ := m.PreviewScope(userID)
+		response.EphemeralText = fmt.Sprintf(text.PreviewSetFormat, PreviewStateLabel(text, effective))
+		if updateControl {
+			response.Update = m.BuildSettingsPost(userID)
+		}
 	case "mute_post":
 		if sourcePostID == "" {
 			http.Error(w, "invalid post_id", http.StatusBadRequest)

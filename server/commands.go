@@ -66,6 +66,10 @@ func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*mo
 		if err != nil {
 			return ephemeralCommandResponse(messages.commandUnavailable), nil
 		}
+		previewScope, err := settingsManager.PreviewScope(args.UserId)
+		if err != nil {
+			return ephemeralCommandResponse(messages.commandUnavailable), nil
+		}
 		state := messages.stateDisabled
 		if enabled {
 			state = messages.stateEnabled
@@ -78,7 +82,7 @@ func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*mo
 		if filterMode == settings.EmojiFilterSignal {
 			filterState = messages.filterSignalState
 		}
-		text := fmt.Sprintf(messages.commandStatusFormat, state, presence, filterState)
+		text := fmt.Sprintf(messages.commandStatusFormat, state, presence, filterState, messages.previewState(previewScope))
 		if until, err := settingsManager.MutedUntil(args.UserId); err == nil && !until.IsZero() && time.Now().Before(until) {
 			text += "\n\n" + fmt.Sprintf(messages.pausedStatusFormat, messages.formatDuration(time.Until(until)))
 		}
@@ -150,6 +154,36 @@ func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*mo
 			return ephemeralCommandResponse(messages.filterSignalSet), nil
 		}
 		return ephemeralCommandResponse(messages.filterAllSet), nil
+	case "preview":
+		mode := ""
+		if len(parts) > 2 {
+			mode = strings.ToLower(parts[2])
+		}
+		switch mode {
+		case settings.PreviewScopeOff, "none", "never", "disable":
+			mode = settings.PreviewScopeOff
+		case settings.PreviewScopeChannels, "channel":
+			mode = settings.PreviewScopeChannels
+		case settings.PreviewScopeAll, "everywhere":
+			mode = settings.PreviewScopeAll
+		case "":
+			// Bare "/reactions preview" advances the button cycle.
+			next, err := settingsManager.NextPreviewScope(args.UserId)
+			if err != nil {
+				return ephemeralCommandResponse(messages.commandUnavailable), nil
+			}
+			mode = next
+		default:
+			return ephemeralCommandResponse(fmt.Sprintf(messages.invalidPreviewFormat, parts[2])), nil
+		}
+		if err := settingsManager.SetPreviewScope(args.UserId, mode); err != nil {
+			return ephemeralCommandResponse(messages.commandUnavailable), nil
+		}
+		effective, err := settingsManager.PreviewScope(args.UserId)
+		if err != nil {
+			return ephemeralCommandResponse(messages.commandUnavailable), nil
+		}
+		return ephemeralCommandResponse(fmt.Sprintf(messages.previewSetFormat, messages.previewState(effective))), nil
 	case "help", "-h", "--help":
 		return ephemeralCommandResponse(messages.commandHelp), nil
 	case "stats":

@@ -30,9 +30,9 @@ Install only one package. Both use the same Plugin ID and contain identical func
 - An author's own reactions, reactions by bots, reactions on bot, webhook, system, or deleted posts are ignored.
 - Notifications respect the author's do-not-disturb status (always suppressed), away-only presence mode, temporary pauses, muted posts, and threads the author unfollowed.
 - Re-adding a reaction that was already notified about within the last 10 minutes does not send a duplicate.
-- Users can manage notifications with the interactive settings card (buttons in the bot's direct messages) or with the `/reactions` slash command: `/reactions on|off`, `/reactions away|online` (presence mode: only notify while away/offline, or always — the default), `/reactions mute 8h` / `/reactions unmute` (temporary pause, 5m–168h, resumes automatically), `/reactions filter signal|all` (important reactions only or all reactions), and `/reactions status`. Typing any message to the bot opens the settings card.
+- Users can manage notifications with the interactive settings card (buttons in the bot's direct messages) or with the `/reactions` slash command: `/reactions on|off`, `/reactions away|online` (presence mode: only notify while away/offline, or always — the default), `/reactions mute 8h` / `/reactions unmute` (temporary pause, 5m–168h, resumes automatically), `/reactions filter signal|all` (important reactions only or all reactions), `/reactions preview off|channels|all` (quote the reacted-to post never, in channels only, or everywhere — within the administrator ceiling), and `/reactions status`. Typing any message to the bot opens the settings card.
 - Each notification carries a "Stop following this post" button: that post stays muted for 7 days (the button then offers to follow it again) without disabling notifications overall.
-- The source post text is quoted in notifications only when an administrator enables it in the System Console, and never for posts from direct or group conversations.
+- The source post text can be quoted in notifications. An administrator ceiling in the System Console bounds the per-user preview setting (settings-card button or `/reactions preview off|channels|all`, cycling off → everywhere → channels only): users who never chose inherit the ceiling, and nobody can exceed it. The `channels` scope excludes direct/group conversations; `all` includes them.
 
 Bots, deleted users, and remote users do not receive onboarding messages. Notification sounds depend on each user's Mattermost settings.
 
@@ -40,7 +40,7 @@ Bots, deleted users, and remote users do not receive onboarding messages. Notifi
 
 - **Enable notifications by default** — users who never toggled notifications receive them by default; an explicit user choice always wins. Off by default.
 - **Allow notifications for direct messages and group chats** — when off, reactions on posts from direct/group conversations never trigger notifications. On by default.
-- **Include source message text in notifications** — when on, notification cards quote the reacted-to post (never for direct/group conversations). Off by default.
+- **Maximum source message text shown in notifications** — administrator ceiling for the per-user preview setting: `Off` (never quote), `Channels only` (hide text from direct/group chats), or `Everywhere` (including direct/group chats). Users who never chose inherit this value and can only narrow it. `Off` by default; replaces the former `IncludeMessagePreview` boolean, which must be set again after upgrading.
 - **Send onboarding cards to new users** — when on, the bot sends the settings card to new users during onboarding. Off by default.
 - **Signal emoji names for the important-only filter** — comma-separated emoji names treated as important (empty falls back to a built-in list of work signals — taken into work, done, question, urgent, blocked — without polite reactions like 👍/❤️/😂: `eyes,white_check_mark,heavy_check_mark,question,grey_question,exclamation,grey_exclamation,warning,x,negative_squared_cross_mark,fire,rotating_light,sos,raised_hand`). Custom emoji names can be appended.
 

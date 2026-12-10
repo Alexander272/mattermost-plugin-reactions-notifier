@@ -129,7 +129,7 @@ func (p *Plugin) notificationDependenciesFor(settingsManager *settings.Manager) 
 		ChannelAllowsNotifications: settingsManager.ChannelAllowsNotifications,
 		ThreadAllows:               settingsManager.ThreadAllows,
 		SourceChannelType:          p.sourceChannelType,
-		IncludeMessagePreview:      func() bool { return p.getPluginSettings().IncludeMessagePreview },
+		PreviewScope:               settingsManager.PreviewScope,
 		NotificationActions:        settingsManager.ReactionNotificationActions,
 		LocalizedText:              func() notifications.Text { return notificationsTextFromMessages(currentMessages()) },
 		LocalizedTextForUser: func(userID string) notifications.Text {

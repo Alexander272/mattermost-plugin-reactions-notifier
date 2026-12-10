@@ -46,6 +46,38 @@ func TestExecuteCommandTogglesNotificationsAndPresence(t *testing.T) {
 		t.Fatalf("unknown subcommand response = %q, want mention of %q", resp.Text, want)
 	}
 }
+func TestExecuteCommandPreviewScope(t *testing.T) {
+	t.Parallel()
+
+	api := &fakeMattermostAPI{kv: map[string][]byte{}}
+	p := &Plugin{api: api, botID: "bot-id"}
+	p.setPluginSettings(pluginSettings{MessagePreviewScope: settings.PreviewScopeAll})
+
+	resp := executeReactionCommand(t, p, "/reactions preview channels")
+	if !strings.Contains(resp.Text, currentMessages().previewStateChannels) {
+		t.Fatalf("preview channels response = %q, want mention of channels-only state", resp.Text)
+	}
+	if got := string(api.kv[settings.MessagePreviewKeyPrefix+"author-id"]); got != settings.PreviewScopeChannels {
+		t.Fatalf("stored preview scope = %q, want %q", got, settings.PreviewScopeChannels)
+	}
+
+	// The administrator ceiling caps the effective scope even though the
+	// stored preference asks for "all".
+	p.setPluginSettings(pluginSettings{MessagePreviewScope: settings.PreviewScopeChannels})
+	resp = executeReactionCommand(t, p, "/reactions preview all")
+	if !strings.Contains(resp.Text, currentMessages().previewStateChannels) || strings.Contains(resp.Text, currentMessages().previewStateAll) {
+		t.Fatalf("preview all under channels ceiling response = %q, want capped channels-only state", resp.Text)
+	}
+	if got := string(api.kv[settings.MessagePreviewKeyPrefix+"author-id"]); got != settings.PreviewScopeAll {
+		t.Fatalf("stored preview scope = %q, want %q", got, settings.PreviewScopeAll)
+	}
+
+	resp = executeReactionCommand(t, p, "/reactions preview bogus")
+	if !strings.Contains(resp.Text, "bogus") || !strings.Contains(resp.Text, "/reactions preview") {
+		t.Fatalf("preview bogus response = %q, want usage hint", resp.Text)
+	}
+}
+
 func TestExecuteCommandStatsRequiresManageSystem(t *testing.T) {
 	t.Parallel()
 

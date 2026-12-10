@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,13 +23,14 @@ func TestSettingsCardButtonsReflectCurrentState(t *testing.T) {
 	p := &Plugin{api: api, botID: "bot-id"}
 
 	settingsManager := settingsManagerForTest(t, p)
+	p.setPluginSettings(pluginSettings{MessagePreviewScope: settings.PreviewScopeAll})
 	post := settingsManager.BuildSettingsPost("author-id")
-	if !strings.Contains(post.Message, currentMessages().stateEnabled) || !strings.Contains(post.Message, currentMessages().presenceAwayOnly) {
+	if !strings.Contains(post.Message, currentMessages().stateEnabled) || !strings.Contains(post.Message, currentMessages().presenceAwayOnly) || !strings.Contains(post.Message, currentMessages().previewStateAll) {
 		t.Fatalf("settings card message = %q, want current state line", post.Message)
 	}
 	attachments := post.Attachments()
-	if len(attachments) != 1 || len(attachments[0].Actions) != 4 {
-		t.Fatalf("settings card attachments = %#v, want one attachment with four actions", attachments)
+	if len(attachments) != 1 || len(attachments[0].Actions) != 5 {
+		t.Fatalf("settings card attachments = %#v, want one attachment with five actions", attachments)
 	}
 	pause := attachments[0].Actions[2]
 	if pause.Name != currentMessages().pauseButton || pause.Integration.Context["duration"] != "2h" {
@@ -37,6 +39,12 @@ func TestSettingsCardButtonsReflectCurrentState(t *testing.T) {
 	filterToggle := attachments[0].Actions[3]
 	if filterToggle.Name != currentMessages().filterSignalButton || filterToggle.Integration.Context["mode"] != settings.EmojiFilterSignal {
 		t.Fatalf("all-reactions filter button = %#v, want signal filter button", filterToggle)
+	}
+	// Ceiling "all" + no explicit user choice inherits "all", so the
+	// preview button offers the next cycle step: "channels".
+	previewToggle := attachments[0].Actions[4]
+	if previewToggle.Name != currentMessages().previewButtonChannels || previewToggle.Integration.Context["mode"] != settings.PreviewScopeChannels || previewToggle.Style != "primary" {
+		t.Fatalf("preview button = %#v, want channels-only button sending mode=channels", previewToggle)
 	}
 	toggle, presence := attachments[0].Actions[0], attachments[0].Actions[1]
 	if toggle.Name != currentMessages().disableButton || toggle.Integration.Context["enabled"] != false {
@@ -98,6 +106,52 @@ func TestPresenceModeButtonUpdatesSettings(t *testing.T) {
 		t.Fatalf("unexpected response: %#v", response)
 	}
 }
+func TestMessagePreviewButtonUpdatesSettings(t *testing.T) {
+	t.Parallel()
+
+	api := &fakeMattermostAPI{
+		post:    &model.Post{Id: "control-id", UserId: "bot-id", ChannelId: "dm-id"},
+		channel: &model.Channel{Id: "dm-id"},
+		kv:      map[string][]byte{},
+	}
+	p := &Plugin{api: api, botID: "bot-id"}
+	p.setPluginSettings(pluginSettings{MessagePreviewScope: settings.PreviewScopeAll})
+	body, err := json.Marshal(&model.PostActionIntegrationRequest{
+		UserId:    "author-id",
+		PostId:    "control-id",
+		ChannelId: "dm-id",
+		Context:   map[string]any{"action": "message_preview", "mode": settings.PreviewScopeAll, "update_control": true},
+	})
+	if err != nil {
+		t.Fatalf("marshal request: %v", err)
+	}
+	r := httptest.NewRequest(http.MethodPost, settings.NotificationSettingsPath, bytes.NewReader(body))
+	r.Header.Set("Mattermost-User-Id", "author-id")
+	w := httptest.NewRecorder()
+
+	p.ServeHTTP(nil, w, r)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d; body = %s", w.Code, http.StatusOK, w.Body.String())
+	}
+	if got := string(api.kv[settings.MessagePreviewKeyPrefix+"author-id"]); got != settings.PreviewScopeAll {
+		t.Fatalf("stored preview scope = %q, want %q", got, settings.PreviewScopeAll)
+	}
+	var response model.PostActionIntegrationResponse
+	if err := json.NewDecoder(w.Body).Decode(&response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	wantEphemeral := fmt.Sprintf(currentMessages().previewSetFormat, currentMessages().previewStateAll)
+	if response.EphemeralText != wantEphemeral || response.Update == nil {
+		t.Fatalf("unexpected response: %#v, want ephemeral %q", response, wantEphemeral)
+	}
+	// The updated card offers the next cycle step after "all": "channels".
+	actions := response.Update.Attachments()[0].Actions
+	if len(actions) != 5 || actions[4].Integration.Context["mode"] != settings.PreviewScopeChannels {
+		t.Fatalf("updated card actions = %#v, want preview button sending mode=channels", actions)
+	}
+}
+
 func TestUserOpeningBotDMGetsSettingsCardEvenWithoutOnboarding(t *testing.T) {
 	t.Parallel()
 
@@ -120,8 +174,8 @@ func TestUserOpeningBotDMGetsSettingsCardEvenWithoutOnboarding(t *testing.T) {
 		t.Fatalf("settings card channel = %q, want dm-id", card.ChannelId)
 	}
 	attachments := card.Attachments()
-	if len(attachments) != 1 || len(attachments[0].Actions) != 4 {
-		t.Fatalf("settings card attachments = %#v, want one attachment with four actions", attachments)
+	if len(attachments) != 1 || len(attachments[0].Actions) != 5 {
+		t.Fatalf("settings card attachments = %#v, want one attachment with five actions", attachments)
 	}
 
 	// A second message inside the cooldown does not spam another card.

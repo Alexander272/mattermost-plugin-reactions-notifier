@@ -39,7 +39,7 @@ func newTestManager(text Text) *Manager {
 		ChannelAllowsNotifications: func(string, string, model.ChannelType) (bool, error) { return true, nil },
 		ThreadAllows:               func(string, *model.Post) (bool, error) { return true, nil },
 		SourceChannelType:          func(string) model.ChannelType { return model.ChannelTypeOpen },
-		IncludeMessagePreview:      func() bool { return false },
+		PreviewScope:               func(string) (string, error) { return PreviewScopeOff, nil },
 		NotificationActions:        func(string, string, bool) []*model.PostAction { return nil },
 		LocalizedText:              func() Text { return text },
 	})

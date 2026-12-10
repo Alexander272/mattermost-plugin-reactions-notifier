@@ -24,11 +24,25 @@
         "help_text": "When disabled, reactions on posts from direct-message and group conversations are never notified."
       },
       {
-        "key": "IncludeMessagePreview",
-        "display_name": "Include source message text in notifications",
-        "type": "bool",
-        "default": false,
-        "help_text": "When enabled, notification cards quote the reacted-to post. Text is never included for posts from direct messages or group chats."
+        "key": "MessagePreviewScope",
+        "display_name": "Maximum source message text shown in notifications",
+        "type": "dropdown",
+        "default": "off",
+        "options": [
+          {
+            "value": "off",
+            "display_name": "Off — never show message text"
+          },
+          {
+            "value": "channels",
+            "display_name": "Channels only — hide text from direct and group chats"
+          },
+          {
+            "value": "all",
+            "display_name": "Everywhere — including direct and group chats"
+          }
+        ],
+        "help_text": "Administrator ceiling for the per-user message preview setting. Notification cards quote the reacted-to post only within this limit; users who never chose a preview scope inherit this value and can only narrow it in their settings card."
       },
       {
         "key": "SendOnboarding",

@@ -34,7 +34,7 @@ func TestPreviewHiddenForDirectChannelEvenWhenEnabled(t *testing.T) {
 	api.setPostChannelID("source-dm")
 	api.setSourceChannel(&model.Channel{Id: "source-dm", Type: model.ChannelTypeDirect})
 	p := &Plugin{api: api, botID: "bot-id", siteURL: testSiteURL}
-	p.setPluginSettings(pluginSettings{AllowDirectMessages: true, IncludeMessagePreview: true})
+	p.setPluginSettings(pluginSettings{AllowDirectMessages: true, MessagePreviewScope: "channels"})
 	newTestReactionManager(t, p, 5*time.Millisecond, time.Second)
 	defer p.reactionManagerSnapshot().Close()
 
@@ -47,6 +47,52 @@ func TestPreviewHiddenForDirectChannelEvenWhenEnabled(t *testing.T) {
 		t.Fatalf("direct-message notification leaked source text: %#v", attachments)
 	}
 }
+func TestPreviewShownInDirectChannelWhenScopeAll(t *testing.T) {
+	t.Parallel()
+
+	api := reactionTestAPI()
+	api.setPostChannelID("source-dm")
+	api.setSourceChannel(&model.Channel{Id: "source-dm", Type: model.ChannelTypeDirect})
+	p := &Plugin{api: api, botID: "bot-id", siteURL: testSiteURL}
+	p.setPluginSettings(pluginSettings{AllowDirectMessages: true, MessagePreviewScope: settings.PreviewScopeAll})
+	newTestReactionManager(t, p, 5*time.Millisecond, time.Second)
+	defer p.reactionManagerSnapshot().Close()
+
+	if err := p.notifyReaction(&model.Reaction{PostId: testPostID, UserId: "reactor-id", EmojiName: "fire"}); err != nil {
+		t.Fatalf("notifyReaction() error = %v", err)
+	}
+	post := waitForPost(t, api.postCreated)
+	attachments := post.Attachments()
+	if len(attachments) != 1 || attachments[0].Text == "" || attachments[0].Footer != currentMessages().sourcePost {
+		t.Fatalf("direct-message notification missing source text preview: %#v", attachments)
+	}
+}
+
+func TestPreviewUserScopeAllCappedByChannelsCeiling(t *testing.T) {
+	t.Parallel()
+
+	api := reactionTestAPI()
+	api.setPostChannelID("source-dm")
+	api.setSourceChannel(&model.Channel{Id: "source-dm", Type: model.ChannelTypeDirect})
+	p := &Plugin{api: api, botID: "bot-id", siteURL: testSiteURL}
+	p.setPluginSettings(pluginSettings{AllowDirectMessages: true, MessagePreviewScope: settings.PreviewScopeChannels})
+	settingsManager := settingsManagerForTest(t, p)
+	if err := settingsManager.SetPreviewScope("author-id", settings.PreviewScopeAll); err != nil {
+		t.Fatalf("SetPreviewScope() error = %v", err)
+	}
+	newTestReactionManager(t, p, 5*time.Millisecond, time.Second)
+	defer p.reactionManagerSnapshot().Close()
+
+	if err := p.notifyReaction(&model.Reaction{PostId: testPostID, UserId: "reactor-id", EmojiName: "fire"}); err != nil {
+		t.Fatalf("notifyReaction() error = %v", err)
+	}
+	post := waitForPost(t, api.postCreated)
+	attachments := post.Attachments()
+	if len(attachments) != 1 || attachments[0].Text != "" {
+		t.Fatalf("direct-message notification leaked source text above the admin ceiling: %#v", attachments)
+	}
+}
+
 func TestDirectMessageNotificationsCanBeDisabledByAdmin(t *testing.T) {
 	t.Parallel()
 

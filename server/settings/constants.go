@@ -19,7 +19,15 @@ const (
 	EmojiFilterKeyPrefix = "emoji_filter_"
 	EmojiFilterAll       = "all"
 	EmojiFilterSignal    = "signal"
-	MutedPostKeyPrefix   = "mp_"
+	// Message preview scopes, shared by the administrator ceiling
+	// (MessagePreviewScope plugin setting) and the per-user preference.
+	// Rank order matters: off < channels < all; the effective scope is
+	// the minimum of the user's choice and the administrator ceiling.
+	MessagePreviewKeyPrefix = "message_preview_"
+	PreviewScopeOff         = "off"
+	PreviewScopeChannels    = "channels"
+	PreviewScopeAll         = "all"
+	MutedPostKeyPrefix      = "mp_"
 
 	OnboardingKeyPrefix  = "onboarding_v1_"
 	OnboardingLastRunKey = "onboarding_last_run"

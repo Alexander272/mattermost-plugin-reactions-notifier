@@ -112,8 +112,8 @@ func TestReactionNotificationSettingsButtonSendsCardAndPreservesNotification(t *
 		t.Fatalf("created posts = %d, want one settings card", len(api.createdPosts))
 	}
 	card := api.createdPosts[0]
-	if card.ChannelId != "dm-id" || len(card.Attachments()) != 1 || len(card.Attachments()[0].Actions) != 4 {
-		t.Fatalf("sent settings card = %#v, want card in dm-id with four actions", card)
+	if card.ChannelId != "dm-id" || len(card.Attachments()) != 1 || len(card.Attachments()[0].Actions) != 5 {
+		t.Fatalf("sent settings card = %#v, want card in dm-id with five actions", card)
 	}
 	assertSettingsButton(t, card, currentMessages().disableButton, false, true)
 }

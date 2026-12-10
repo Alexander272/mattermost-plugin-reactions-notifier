@@ -28,7 +28,7 @@ func New(deps Dependencies) (*Manager, error) {
 	}
 	if deps.NotificationsEnabled == nil || deps.PresenceAllows == nil || deps.PauseAllows == nil ||
 		deps.IsPostMuted == nil || deps.ChannelAllowsNotifications == nil || deps.ThreadAllows == nil ||
-		deps.SourceChannelType == nil || deps.IncludeMessagePreview == nil ||
+		deps.SourceChannelType == nil || deps.PreviewScope == nil ||
 		deps.NotificationActions == nil || deps.LocalizedText == nil {
 		return nil, errors.New("notifications: one or more required callbacks are nil")
 	}

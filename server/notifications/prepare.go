@@ -42,9 +42,33 @@ func (m *Manager) prepareReactionBatch(snapshot batchSnapshot) (*model.Post, err
 	if err != nil {
 		return nil, err
 	}
-	includePreview := m.deps.IncludeMessagePreview() && channelType != "" && channelType != model.ChannelTypeDirect && channelType != model.ChannelTypeGroup
-	return m.reactionNotificationPost(sourcePost, message, permalink, includePreview)
+	return m.reactionNotificationPost(sourcePost, message, permalink, m.previewAllowed(snapshot.authorID, channelType))
 }
+
+// previewAllowed decides whether the source post text may be quoted in
+// the notification. Unknown channel types fail closed; lookup errors
+// also fail closed because the preview discloses message text. The
+// "channels" scope excludes direct and group conversations, "all"
+// includes them.
+func (m *Manager) previewAllowed(authorID string, channelType model.ChannelType) bool {
+	if channelType == "" {
+		return false
+	}
+	scope, err := m.deps.PreviewScope(authorID)
+	if err != nil {
+		m.log("Failed to check message preview preference", "user_id", authorID, "error", err.Error())
+		return false
+	}
+	switch scope {
+	case PreviewScopeAll:
+		return true
+	case PreviewScopeChannels:
+		return channelType != model.ChannelTypeDirect && channelType != model.ChannelTypeGroup
+	default:
+		return false
+	}
+}
+
 func (m *Manager) reactionNotificationPost(sourcePost *model.Post, message, permalink string, includePreview bool) (*model.Post, error) {
 	sourceAuthor, appErr := m.deps.API.GetUser(sourcePost.UserId)
 	if appErr != nil {
@@ -73,7 +97,7 @@ func (m *Manager) reactionNotificationPost(sourcePost *model.Post, message, perm
 	post := &model.Post{ChannelId: directChannel.Id, UserId: m.deps.BotID, Message: fullMessage}
 
 	// Show the preview and its footer label only together: when the preview
-	// is suppressed (DMs/groups, or an empty source post) a bare
+	// is suppressed (by user/admin scope, or an empty source post) a bare
 	// "Source post" footer would be noise.
 	preview := ""
 	footer := ""

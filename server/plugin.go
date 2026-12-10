@@ -140,6 +140,9 @@ func (p *Plugin) settingsDependencies() settings.Dependencies {
 		DefaultEnabled: func() bool { return p.getPluginSettings().DefaultEnabled },
 		SignalEmojis:   func() string { return p.getPluginSettings().SignalEmojis },
 		SendOnboarding: func() bool { return p.getPluginSettings().SendOnboarding },
+		MessagePreviewCeiling: func() string {
+			return p.getPluginSettings().MessagePreviewScope
+		},
 		CollapsedThreadsDisabled: func() bool {
 			api := p.effectiveAPI()
 			if api == nil {
@@ -179,7 +182,11 @@ func settingsTextFromMessages(m messages) settings.Text {
 		StatusFormat: m.commandStatusFormat, StateEnabled: m.stateEnabled, StateDisabled: m.stateDisabled,
 		PresenceAlwaysState: m.presenceAlways, PresenceAwayOnlyState: m.presenceAwayOnly,
 		FilterSignalState: m.filterSignalState, FilterAllState: m.filterAllState,
-		FilterSignalSet: m.filterSignalSet, NotificationsDisabled: m.notificationsDisabled,
+		PreviewButtonOff: m.previewButtonOff, PreviewButtonChannels: m.previewButtonChannels,
+		PreviewButtonAll: m.previewButtonAll, PreviewStateOff: m.previewStateOff,
+		PreviewStateChannels: m.previewStateChannels, PreviewStateAll: m.previewStateAll,
+		PreviewSetFormat: m.previewSetFormat,
+		FilterSignalSet:  m.filterSignalSet, NotificationsDisabled: m.notificationsDisabled,
 		NotificationsEnabled: m.notificationsEnabled, PresenceAwaySet: m.presenceAwaySet,
 		PresenceAlwaysSet: m.presenceAlwaysSet, PauseCleared: m.pauseCleared,
 		PauseSetFormat: m.pauseSetFormat, FilterAllSet: m.filterAllSet,
