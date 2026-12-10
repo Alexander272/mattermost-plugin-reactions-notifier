@@ -41,7 +41,7 @@
         "key": "SignalEmojis",
         "display_name": "Имена сигнальных эмодзи для фильтра «только важные»",
         "type": "text",
-        "default": "eyes,white_check_mark,heavy_check_mark,question,exclamation,fire,rocket",
+        "default": "eyes,white_check_mark,heavy_check_mark,question,grey_question,exclamation,grey_exclamation,warning,x,negative_squared_cross_mark,fire,rotating_light,sos,raised_hand",
         "help_text": "Имена эмодзи через запятую, считающиеся важными, когда пользователь включает фильтр «только важные». Пустое значение — встроенный список выше."
       }
     ]

@@ -56,13 +56,7 @@ func (m *Manager) settingsActions(text Text, enabled bool, presence string, paus
 	// Convert text emoji names to actual Unicode emoji for the tooltip.
 	// Mattermost renders plain Unicode emoji in tooltips; it does NOT render
 	// shortcodes like ":fire:" as images.
-	filterTooltip = strings.ReplaceAll(filterTooltip, "eyes", "👀")
-	filterTooltip = strings.ReplaceAll(filterTooltip, "white_check_mark", "✅")
-	filterTooltip = strings.ReplaceAll(filterTooltip, "heavy_check_mark", "✔️")
-	filterTooltip = strings.ReplaceAll(filterTooltip, "question", "❓")
-	filterTooltip = strings.ReplaceAll(filterTooltip, "exclamation", "❗")
-	filterTooltip = strings.ReplaceAll(filterTooltip, "fire", "🔥")
-	filterTooltip = strings.ReplaceAll(filterTooltip, "rocket", "🚀")
+	filterTooltip = signalEmojiTooltip(filterTooltip)
 
 	mode := presenceButtonName(text, presence)
 	return []*model.PostAction{
@@ -75,6 +69,29 @@ func (m *Manager) settingsActions(text Text, enabled bool, presence string, paus
 		{Id: "emojiFilterToggle", Type: model.PostActionTypeButton, Name: filterName, Style: filterStyle, Tooltip: filterTooltip,
 			Integration: &model.PostActionIntegration{URL: m.actionURL(), Context: map[string]any{"action": "emoji_filter", "mode": filterNext, "update_control": true}}},
 	}
+}
+
+// signalEmojiTooltip renders known signal emoji names as Unicode emoji
+// (Mattermost shows plain text in tooltips; shortcodes are not rendered as
+// images). Unknown/custom names are kept as-is, token by token, so a name
+// containing e.g. "x" is never mangled by the "x" -> ❌ mapping.
+func signalEmojiTooltip(list string) string {
+	glyphs := map[string]string{
+		"eyes": "👀", "raised_hand": "✋",
+		"white_check_mark": "✅", "heavy_check_mark": "✔️",
+		"question": "❓", "grey_question": "❔",
+		"exclamation": "❗", "grey_exclamation": "❕", "warning": "⚠️",
+		"fire": "🔥", "rocket": "🚀", "rotating_light": "🚨", "sos": "🆘",
+		"x": "❌", "negative_squared_cross_mark": "❎",
+	}
+	parts := strings.Split(list, ",")
+	for i, part := range parts {
+		name := strings.TrimSpace(part)
+		if glyph, ok := glyphs[name]; ok {
+			parts[i] = glyph
+		}
+	}
+	return strings.Join(parts, ",")
 }
 
 type presenceButtonMode struct {

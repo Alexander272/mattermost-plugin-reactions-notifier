@@ -2,7 +2,11 @@ package settings
 
 import "time"
 
-const DefaultSignalEmojis = "eyes,white_check_mark,heavy_check_mark,question,exclamation,fire,rocket"
+// DefaultSignalEmojis is the built-in important-only filter list: taken
+// into work, done, question, urgent and blocked signals, without polite
+// reactions (+1, heart, joy, ...). It only applies when the administrator
+// leaves SignalEmojis empty; custom emoji names can be appended.
+const DefaultSignalEmojis = "eyes,white_check_mark,heavy_check_mark,question,grey_question,exclamation,grey_exclamation,warning,x,negative_squared_cross_mark,fire,rotating_light,sos,raised_hand"
 
 const (
 	NotificationSettingsPath = "/api/v1/notifications"

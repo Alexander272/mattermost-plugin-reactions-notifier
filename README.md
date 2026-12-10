@@ -42,7 +42,7 @@ Bots, deleted users, and remote users do not receive onboarding messages. Notifi
 - **Allow notifications for direct messages and group chats** — when off, reactions on posts from direct/group conversations never trigger notifications. On by default.
 - **Include source message text in notifications** — when on, notification cards quote the reacted-to post (never for direct/group conversations). Off by default.
 - **Send onboarding cards to new users** — when on, the bot sends the settings card to new users during onboarding. Off by default.
-- **Signal emoji names for the important-only filter** — comma-separated emoji names treated as important (empty falls back to a built-in list: eyes, white_check_mark, heavy_check_mark, question, exclamation, fire, rocket).
+- **Signal emoji names for the important-only filter** — comma-separated emoji names treated as important (empty falls back to a built-in list of work signals — taken into work, done, question, urgent, blocked — without polite reactions like 👍/❤️/😂: `eyes,white_check_mark,heavy_check_mark,question,grey_question,exclamation,grey_exclamation,warning,x,negative_squared_cross_mark,fire,rotating_light,sos,raised_hand`). Custom emoji names can be appended.
 
 Pending reaction groups are stored in memory. Restarting or upgrading the plugin discards only summaries still waiting for their 20-second window; saved user settings and onboarding markers are not affected. Multi-node aggregation is not coordinated between Mattermost nodes.
 
