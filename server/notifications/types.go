@@ -12,6 +12,7 @@ const (
 	DefaultDebounce       = 20 * time.Second
 	DefaultMaxWait        = 2 * time.Minute
 	maxSummaryEmojis      = 5
+	maxPreviewRunes       = 500
 	sentReactionKeyPrefix = "sent_"
 	sentReactionTTL       = 600
 )

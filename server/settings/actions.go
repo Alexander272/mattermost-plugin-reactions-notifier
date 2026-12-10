@@ -104,6 +104,21 @@ func (m *Manager) BuildSettingsPost(userID string) *model.Post {
 	paused := !until.IsZero() && time.Now().Before(until)
 
 	message := text.SettingsCardText
+	if text.StatusFormat != "" {
+		state := text.StateDisabled
+		if enabled {
+			state = text.StateEnabled
+		}
+		presenceState := text.PresenceAlwaysState
+		if presence == PresenceModeAway {
+			presenceState = text.PresenceAwayOnlyState
+		}
+		filterState := text.FilterAllState
+		if filterMode == EmojiFilterSignal {
+			filterState = text.FilterSignalState
+		}
+		message = fmt.Sprintf(text.StatusFormat, state, presenceState, filterState) + "\n\n" + message
+	}
 	if paused {
 		message += "\n\n" + fmt.Sprintf(text.PausedStatusFormat, text.FormatDuration(time.Until(until)))
 	}

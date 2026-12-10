@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/mattermost/mattermost/server/public/model"
@@ -22,6 +23,9 @@ func TestSettingsCardButtonsReflectCurrentState(t *testing.T) {
 
 	settingsManager := settingsManagerForTest(t, p)
 	post := settingsManager.BuildSettingsPost("author-id")
+	if !strings.Contains(post.Message, currentMessages().stateEnabled) || !strings.Contains(post.Message, currentMessages().presenceAwayOnly) {
+		t.Fatalf("settings card message = %q, want current state line", post.Message)
+	}
 	attachments := post.Attachments()
 	if len(attachments) != 1 || len(attachments[0].Actions) != 4 {
 		t.Fatalf("settings card attachments = %#v, want one attachment with four actions", attachments)
@@ -45,6 +49,9 @@ func TestSettingsCardButtonsReflectCurrentState(t *testing.T) {
 	api.kv[settings.PreferenceKeyPrefix+"author-id"] = []byte("false")
 	delete(api.kv, settings.PresenceKeyPrefix+"author-id")
 	post = settingsManager.BuildSettingsPost("author-id")
+	if !strings.Contains(post.Message, currentMessages().stateDisabled) || !strings.Contains(post.Message, currentMessages().presenceAlways) {
+		t.Fatalf("disabled settings card message = %q, want current state line", post.Message)
+	}
 	actions := post.Attachments()[0].Actions
 	if actions[0].Name != currentMessages().enableButton || actions[0].Integration.Context["enabled"] != true {
 		t.Fatalf("disabled user toggle = %#v, want enable button sending enabled=true", actions[0])

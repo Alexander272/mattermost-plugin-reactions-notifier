@@ -75,7 +75,7 @@ func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*mo
 		if until, err := settingsManager.MutedUntil(args.UserId); err == nil && !until.IsZero() && time.Now().Before(until) {
 			text += "\n\n" + fmt.Sprintf(messages.pausedStatusFormat, messages.formatDuration(time.Until(until)))
 		}
-		return ephemeralCommandResponse(text + "\n\n" + messages.commandHelp), nil
+		return ephemeralCommandResponse(text), nil
 	case "on", "enable":
 		if err := settingsManager.SetNotificationsEnabled(args.UserId, true); err != nil {
 			return ephemeralCommandResponse(messages.commandUnavailable), nil

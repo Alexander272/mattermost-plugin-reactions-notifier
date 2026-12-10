@@ -67,7 +67,7 @@ func (m *Manager) reactionNotificationPost(sourcePost *model.Post, message, perm
 	}
 	preview := ""
 	if includePreview {
-		preview = sourcePost.Message
+		preview = truncatePreview(sourcePost.Message)
 	}
 	model.ParseMessageAttachment(post, []*model.MessageAttachment{{
 		AuthorName: sourceAuthor.GetDisplayName(model.ShowNicknameFullName),
@@ -77,4 +77,14 @@ func (m *Manager) reactionNotificationPost(sourcePost *model.Post, message, perm
 		Actions:   m.deps.NotificationActions(true, sourcePost.Id, false),
 	}})
 	return post, nil
+}
+
+// truncatePreview limits the quoted source-post preview to maxPreviewRunes
+// runes so long posts or large markdown blocks do not flood the DM.
+func truncatePreview(message string) string {
+	runes := []rune(message)
+	if len(runes) <= maxPreviewRunes {
+		return message
+	}
+	return string(runes[:maxPreviewRunes]) + "…"
 }

@@ -62,6 +62,13 @@ type Text struct {
 	MutePostButton        string
 	UnmutePostButton      string
 	SettingsCardText      string
+	StatusFormat          string
+	StateEnabled          string
+	StateDisabled         string
+	PresenceAlwaysState   string
+	PresenceAwayOnlyState string
+	FilterSignalState     string
+	FilterAllState        string
 	PausedStatusFormat    string
 	FilterSignalSet       string
 	NotificationsDisabled string
