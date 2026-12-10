@@ -1,6 +1,6 @@
 GO ?= go
 PLUGIN_ID := reactions-notifier
-VERSION ?= 1.1.0
+VERSION ?= 1.1.1
 LANGUAGE ?= ru
 PACKAGE ?= RUS
 MANIFEST ?= plugin.rus.json

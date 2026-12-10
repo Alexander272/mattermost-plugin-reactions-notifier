@@ -40,11 +40,12 @@ func TestSettingsCardButtonsReflectCurrentState(t *testing.T) {
 	if filterToggle.Name != currentMessages().filterSignalButton || filterToggle.Integration.Context["mode"] != settings.EmojiFilterSignal {
 		t.Fatalf("all-reactions filter button = %#v, want signal filter button", filterToggle)
 	}
-	// Ceiling "all" + no explicit user choice inherits "all", so the
-	// preview button offers the next cycle step: "channels".
+	// Ceiling "all" + no explicit user choice inherits "all": the status
+	// line and the button both show "everywhere", while the button
+	// still sends the next cycle step ("channels") on click.
 	previewToggle := attachments[0].Actions[4]
-	if previewToggle.Name != currentMessages().previewButtonChannels || previewToggle.Integration.Context["mode"] != settings.PreviewScopeChannels || previewToggle.Style != "primary" {
-		t.Fatalf("preview button = %#v, want channels-only button sending mode=channels", previewToggle)
+	if previewToggle.Name != currentMessages().previewButtonAll || previewToggle.Integration.Context["mode"] != settings.PreviewScopeChannels || previewToggle.Style != "primary" {
+		t.Fatalf("preview button = %#v, want everywhere button sending next mode=channels", previewToggle)
 	}
 	toggle, presence := attachments[0].Actions[0], attachments[0].Actions[1]
 	if toggle.Name != currentMessages().disableButton || toggle.Integration.Context["enabled"] != false {
@@ -179,10 +180,11 @@ func TestMessagePreviewButtonUpdatesSettings(t *testing.T) {
 	if response.EphemeralText != wantEphemeral || response.Update == nil {
 		t.Fatalf("unexpected response: %#v, want ephemeral %q", response, wantEphemeral)
 	}
-	// The updated card offers the next cycle step after "all": "channels".
+	// The updated card shows the current "all" state on the button
+	// while still sending the next cycle step ("channels") on click.
 	actions := response.Update.Attachments()[0].Actions
-	if len(actions) != 5 || actions[4].Integration.Context["mode"] != settings.PreviewScopeChannels {
-		t.Fatalf("updated card actions = %#v, want preview button sending mode=channels", actions)
+	if len(actions) != 5 || actions[4].Name != currentMessages().previewButtonAll || actions[4].Integration.Context["mode"] != settings.PreviewScopeChannels {
+		t.Fatalf("updated card actions = %#v, want everywhere preview button sending next mode=channels", actions)
 	}
 }
 

@@ -58,10 +58,11 @@ func (m *Manager) settingsActions(text Text, enabled bool, presence string, paus
 	// shortcodes like ":fire:" as images.
 	filterTooltip = signalEmojiTooltip(filterTooltip)
 
-	// The preview button names the next scope in the cycle
-	// (off -> all -> channels), like the other toggle buttons name their
-	// target state; it is highlighted while any preview is active.
-	previewName := previewButtonName(text, previewNext)
+	// The preview button shows the current effective scope (matching
+	// the status line); clicking it cycles to the next scope
+	// (off -> all -> channels). It is highlighted while any preview
+	// is active.
+	previewName := previewButtonName(text, previewScope)
 	previewStyle := "secondary"
 	if previewScope != PreviewScopeOff {
 		previewStyle = "primary"
@@ -114,9 +115,10 @@ func signalEmojiTooltip(list string) string {
 	return strings.Join(parts, ",")
 }
 
-// previewButtonName labels the preview toggle with its target scope.
-func previewButtonName(text Text, next string) string {
-	switch NormalizePreviewScope(next) {
+// previewButtonName labels the preview toggle with the current
+// effective scope so the button never contradicts the status line.
+func previewButtonName(text Text, current string) string {
+	switch NormalizePreviewScope(current) {
 	case PreviewScopeAll:
 		return text.PreviewButtonAll
 	case PreviewScopeChannels:
