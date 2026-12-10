@@ -198,7 +198,7 @@ func (p *Plugin) executeStatsCommand(api mattermostAPI, botID string, args *mode
 	if appErr != nil || directChannel == nil || directChannel.Id == "" {
 		return ephemeralCommandResponse(messages.adminStatsError)
 	}
-	if err := settingsManager.SendEnabledUsersReport(directChannel.Id); err != nil {
+	if err := settingsManager.SendEnabledUsersReport(args.UserId, directChannel.Id); err != nil {
 		if p.API != nil {
 			p.API.LogError("Failed to collect notification statistics", "error", err.Error())
 		}

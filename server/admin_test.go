@@ -13,6 +13,7 @@ func TestAdminStatsCommandReportsEnabledUsers(t *testing.T) {
 
 	api := &fakeMattermostAPI{
 		hasPermission: true,
+		users:         map[string]*model.User{"admin-id": {Id: "admin-id", Username: "admin", Locale: "ru"}},
 		listedUsers: []*model.User{
 			{Id: "charlie-id", Username: "charlie"},
 			{Id: "alice-id", Username: "alice"},
@@ -38,7 +39,9 @@ func TestAdminStatsCommandReportsEnabledUsers(t *testing.T) {
 	if report.UserId != "bot-id" || report.ChannelId != "dm-id" {
 		t.Fatalf("unexpected report destination: %#v", report)
 	}
-	if report.Message != currentMessages().enabledUsersHeader(2)+"\n`alice`\n`charlie`" {
+	// The admin's Russian locale must win over the build fallback language,
+	// including in the English-language test build.
+	if report.Message != messagesFor("ru").enabledUsersHeader(2)+"\n`alice`\n`charlie`" {
 		t.Fatalf("report message = %q", report.Message)
 	}
 	if strings.Contains(report.Message, "@") {

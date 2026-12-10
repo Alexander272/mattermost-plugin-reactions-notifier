@@ -76,7 +76,7 @@ func (p *Plugin) handleAdminStatsMessage(post *model.Post, api mattermostAPI, bo
 		return
 	}
 
-	if err := settingsManager.SendEnabledUsersReport(post.ChannelId); err != nil && p.API != nil {
+	if err := settingsManager.SendEnabledUsersReport(post.UserId, post.ChannelId); err != nil && p.API != nil {
 		p.API.LogError("Failed to collect notification statistics", "error", err.Error())
 	}
 }

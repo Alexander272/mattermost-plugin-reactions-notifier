@@ -8,18 +8,20 @@ import (
 	"github.com/mattermost/mattermost/server/public/model"
 )
 
-// SendEnabledUsersReport delivers the administrator's enabled-users report.
-func (m *Manager) SendEnabledUsersReport(channelID string) error {
+// SendEnabledUsersReport delivers the administrator's enabled-users report,
+// localized by the requesting administrator's locale.
+func (m *Manager) SendEnabledUsersReport(userID, channelID string) error {
+	text := m.textFor(userID)
 	usernames, err := m.enabledUsernames()
 	if err != nil {
 		if _, appErr := m.deps.API.CreatePost(&model.Post{
-			ChannelId: channelID, UserId: m.deps.BotID, Message: m.text().AdminStatsError,
+			ChannelId: channelID, UserId: m.deps.BotID, Message: text.AdminStatsError,
 		}); appErr != nil {
 			m.logError("Failed to send notification statistics error", "error", appErr.Error())
 		}
 		return err
 	}
-	for _, message := range enabledUsersReport(usernames, m.text()) {
+	for _, message := range enabledUsersReport(usernames, text) {
 		if _, appErr := m.deps.API.CreatePost(&model.Post{ChannelId: channelID, UserId: m.deps.BotID, Message: message}); appErr != nil {
 			return fmt.Errorf("send notification statistics: %w", appErr)
 		}
