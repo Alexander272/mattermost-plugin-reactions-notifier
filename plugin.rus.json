@@ -1,0 +1,55 @@
+{
+  "id": "reactions-notifier",
+  "name": "Уведомления о реакциях",
+  "description": "Отправляет личные уведомления, когда кто-то ставит реакцию на сообщение пользователя.",
+  "version": "1.0.0",
+  "homepage_url": "https://github.com/sechexx/mattermost-plugin-reactions-notifier",
+  "support_url": "https://github.com/sechexx/mattermost-plugin-reactions-notifier/issues",
+  "min_server_version": "10.0.0",
+  "settings_schema": {
+    "header": "Уведомления о реакциях",
+    "settings": [
+      {
+        "key": "DefaultEnabled",
+        "display_name": "Включать уведомления по умолчанию",
+        "type": "bool",
+        "default": false,
+        "help_text": "Если включено, пользователи, никогда не менявшие настройку, получают уведомления по умолчанию. Явный выбор пользователя всегда имеет приоритет."
+      },
+      {
+        "key": "AllowDirectMessages",
+        "display_name": "Уведомлять о реакциях в личных сообщениях и групповых чатах",
+        "type": "bool",
+        "default": true,
+        "help_text": "Если выключено, реакции на сообщения из личных и групповых переписок не вызывают уведомлений."
+      },
+      {
+        "key": "IncludeMessagePreview",
+        "display_name": "Показывать текст исходного сообщения в уведомлении",
+        "type": "bool",
+        "default": false,
+        "help_text": "Если включено, карточки уведомлений цитируют сообщение с реакцией. Для личных и групповых переписок текст никогда не включается."
+      },
+      {
+        "key": "SendOnboarding",
+        "display_name": "Отправлять карточки онбординга новым пользователям",
+        "type": "bool",
+        "default": false,
+        "help_text": "Если включено, бот отправляет карточку настроек каждому новому пользователю при онбординге. По умолчанию выключено; пользователи могут открыть диалог с ботом, чтобы получить карточку."
+      },
+      {
+        "key": "SignalEmojis",
+        "display_name": "Имена сигнальных эмодзи для фильтра «только важные»",
+        "type": "text",
+        "default": "eyes,white_check_mark,heavy_check_mark,question,exclamation,fire,rocket",
+        "help_text": "Имена эмодзи через запятую, считающиеся важными, когда пользователь включает фильтр «только важные». Пустое значение — встроенный список выше."
+      }
+    ]
+  },
+  "server": {
+    "executables": {
+      "linux-amd64": "server/dist/plugin-linux-amd64",
+      "linux-arm64": "server/dist/plugin-linux-arm64"
+    }
+  }
+}

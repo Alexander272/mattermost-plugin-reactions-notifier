@@ -2,11 +2,16 @@
 
 A server plugin for Mattermost 10.x. The `Reactions` bot sends opt-in direct messages when other users react to a post.
 
-## Package
+## Packages
 
-Each release contains a single installable archive: `reactions-notifier-<version>.tar.gz`.
+Each release contains two installable archives that differ only in manifest language and the baked fallback language (bot profile description, slash-command autocomplete description, and texts for locales other than en/ru). User-facing messages, buttons, and post labels are always localized per user from their Mattermost locale (English or Russian).
 
-Bot messages, buttons, and post labels are localized per user: each user sees texts in their own Mattermost locale (English or Russian; other locales fall back to English). The plugin description and System Console settings schema in the manifest are in English.
+| File name | System Console / bot description |
+| --- | --- |
+| `reactions-notifier-RUS-<version>.tar.gz` | Russian manifest (`plugin.rus.json`), fallback `ru` |
+| `reactions-notifier-ENG-<version>.tar.gz` | English manifest (`plugin.json`), fallback `en` |
+
+Install only one package. Both use the same Plugin ID and contain identical functionality; you can switch between RUS and ENG during an upgrade without losing notification settings or onboarding markers.
 
 ## Features
 
@@ -50,7 +55,7 @@ Pending reaction groups are stored in memory. Restarting or upgrading the plugin
 
 ## Installation
 
-1. Open the [latest release](https://github.com/sechexx/mattermost-plugin-reactions-notifier/releases/latest) and download the `reactions-notifier-<version>.tar.gz` package.
+1. Open the [latest release](https://github.com/sechexx/mattermost-plugin-reactions-notifier/releases/latest) and download either the `reactions-notifier-RUS-<version>.tar.gz` or the `reactions-notifier-ENG-<version>.tar.gz` package from the Packages table above.
 2. Open `System Console -> Plugins -> Plugin Management`.
 3. Upload the archive with `Upload Plugin` and enable it.
 
